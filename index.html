@@ -834,6 +834,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <button class="tab" role="tab" aria-selected="false" data-view="check">Stock check <span class="n badge" id="cntCheck"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-view="adjust">Stock adjustments</button>
       <button class="tab" role="tab" aria-selected="false" data-view="products">Takealot products</button>
+      <button class="tab" role="tab" aria-selected="false" data-view="log">Change log</button>
     </nav>
   </div>
 </header>
@@ -1049,6 +1050,22 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
   </section>
 
   <!-- STOCK ADJUSTMENTS -->
+  <section id="view-log" class="stack" hidden>
+    <div class="panel">
+      <div class="sec-head" style="justify-content:space-between"><div><h2>Change log</h2><p id="logSub">Every change made in the app: who, when, and what it was before and after</p></div>
+        <button class="btn small" type="button" id="logCsv">Download for Excel</button></div>
+      <div class="filters">
+        <select id="logWho" aria-label="Who"><option value="people">People only</option><option value="">Everyone, with the sync</option><option value="server">Sync only</option></select>
+        <select id="logTbl" aria-label="Area"><option value="">Every area</option></select>
+        <label class="note inline">From <input type="date" id="logFrom"></label>
+        <label class="note inline">To <input type="date" id="logTo"></label>
+        <input type="search" id="logQ" placeholder="Search product, serial, order, amount…" aria-label="Search the log">
+      </div>
+      <div class="note" id="logNote" hidden></div>
+      <div class="tscroll"><table id="logTable"></table></div>
+      <div style="margin-top:10px"><button class="btn small" type="button" id="logMore" hidden>Show older changes</button></div>
+    </div>
+  </section>
   <section id="view-adjust" class="stack" hidden>
     <div class="panel">
       <div class="sec-head"><h2>Remove units from stock</h2><p>For units added by mistake, duplicates, or stock lost / damaged / written off. A full record is kept below, and you can put a unit back.</p></div>
@@ -1508,7 +1525,8 @@ function setView(v){
   if(!$("#view-"+v)) v="overview";
   state.view=v;
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.view===v)));
-  ["overview","stock","sales","match","add","ship","expenses","debtors","price","removals","check","adjust","products"].forEach(k=>$("#view-"+k).hidden=k!==v);
+  ["overview","stock","sales","match","add","ship","expenses","debtors","price","removals","check","adjust","products","log"].forEach(k=>$("#view-"+k).hidden=k!==v);
+  if(v==="log") setTimeout(()=>loadLog(true),0);
   try{ localStorage.setItem("sr-view",v); }catch(e){}
   if(window._lazyDirty && _lazyDirty[v]){ const f=_lazyDirty[v]; _lazyDirty[v]=false; try{ f(); }catch(e){ console.error(e); } }
   if(v==="add" && !$("#a-received").value) $("#a-received").value=today();
@@ -1531,6 +1549,7 @@ function setView(v){
     adjust:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
     check:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>',
     products:'<path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+    log:'<path d="M12 7v5l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4h4"/>',
     more:'<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
     menu:'<path d="M4 7h16M4 12h16M4 17h10"/>'
   };
@@ -2669,7 +2688,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v156)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v157)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3294,6 +3313,54 @@ async function loadUnitHistory(id){
     x.action==="insert"?"Added":x.action==="delete"?"Deleted":Object.entries(x.changes||{}).filter(([k])=>k!=="updated_by").map(([k,v])=>`<b>${esc(FIELD_NAMES[k]||k)}</b>: ${esc(show(v[0]))} → ${esc(show(v[1]))}`).join("<br>")}</td></tr>`).join("")}</tbody>`;
   $("#eHistWrap").hidden=false;
 }
+/* ---------------- Change log: every change, who made it, before and after ---------------- */
+const LOG_AREA={units:"Stock unit",expenses:"Expense",supplier_ledger:"Supplier payment",price_rules:"Price fighter",products:"Takealot product",stock_adjustments:"Stock adjustment",
+  leadtime_requests:"Lead-time stock",barcodes:"Barcode",takealot_recons:"Takealot recon",takealot_pos:"Shipment",takealot_sales:"Sale",app_state:"Setting",courier_shipments:"Courier booking"};
+const LOG_FIELDS={...FIELD_NAMES, amount:"Amount",description:"Description",category:"Type",date:"Date",enabled:"Switched on",floor_price:"Floor",ceiling_price:"Ceiling",floor_mode:"Floor type",min_profit:"Minimum profit",
+  min_profit_pct:"Minimum profit %",step:"Step",check_minutes:"Check every (min)",raise_when_winning:"Raise when winning",raise_every_minutes:"Raise every (min)",floor_action:"At the floor",mode:"Mode",
+  leadtime_fixed:"Lead-time stock",takealot_title:"Listing",qty:"Quantity",value:"Value",reason:"Reason",note:"Note",kind:"Kind",user_ignored:"Ignored",unit_id:"Unit",match_status:"Matching",claim_status:"Claim",claim_ref:"Claim reference",sn:"Serial",supplier:"Supplier"};
+const LOG_SET={pf_updates:"Hourly price updates",watchlist:"Price watch list",comp_count:"Competitor stock count",leadtime_due:"Lead-time deadlines",healthcheck:"Server health check",claims:"Takealot claims",coming_back:"Coming back to me",pudo:"Pudo settings"};
+let logRows=[], logDone=false, logBusy=false;
+function logWhat(x){ const c=x.changes||{}, whole=x.action!=="update", g=k=>whole?c[k]:undefined;
+  if(x.tbl==="units"){ const u=units.find(u=>String(u.id)===String(x.row_id))||{}; return [g("product")||u.product, g("sn")||u.sn].filter(Boolean).join(" · ")||"Unit "+String(x.row_id||"").slice(0,6); }
+  if(x.tbl==="expenses"){ const e=expenses.find(e=>String(e.id)===String(x.row_id))||{}; const a=g("amount")??e.amount; return [g("description")||e.description||g("category")||e.category, a!=null?R(+a):""].filter(Boolean).join(" · "); }
+  if(x.tbl==="price_rules"||x.tbl==="products"||x.tbl==="leadtime_requests"){ const p=products.find(p=>String(p.sku)===String(g("sku")||x.row_id))||{}; return p.takealot_title||p.product||("SKU "+(g("sku")||x.row_id||"")); }
+  if(x.tbl==="app_state") return LOG_SET[x.row_id]||x.row_id||"";
+  if(x.tbl==="takealot_sales") return "Order "+(x.row_id||"");
+  if(x.tbl==="takealot_pos") return "PO "+(x.row_id||"");
+  if(x.tbl==="stock_adjustments") return [g("qty")!=null?g("qty")+" ×":"", g("product"), g("reason")].filter(Boolean).join(" ");
+  if(x.tbl==="supplier_ledger") return [g("supplier"), g("amount")!=null?R(+g("amount")):"", g("note")||g("description")].filter(Boolean).join(" · ")||"Entry "+(x.row_id||"");
+  return whole?(g("product")||g("title")||g("barcode")||x.row_id||""):(x.row_id||""); }
+function logDetail(x){ const show=v=>v==null||v===""?"–":typeof v==="object"?JSON.stringify(v).slice(0,80):String(v).length>70?String(v).slice(0,70)+"…":String(v);
+  if(x.action==="insert") return "Added";
+  if(x.action==="delete") return "Deleted";
+  return Object.entries(x.changes||{}).filter(([k])=>k!=="updated_by").map(([k,v])=>`<b>${esc(LOG_FIELDS[k]||k)}</b>: ${esc(show(v[0]))} → ${esc(show(v[1]))}`).join("<br>"); }
+function logShown(){ const q=($("#logQ").value||"").trim().toLowerCase(); return !q?logRows:logRows.filter(x=>(logWhat(x)+" "+JSON.stringify(x.changes||{})+" "+(x.who||"")+" "+(x.row_id||"")).toLowerCase().includes(q)); }
+function renderLog(){ const L=logShown(), T=$("#logTable");
+  if(!$("#logTbl").dataset.fill){ $("#logTbl").dataset.fill=1; $("#logTbl").innerHTML=`<option value="">Every area</option>`+Object.entries(LOG_AREA).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join(""); }
+  $("#logSub").textContent=logRows.length?`${L.length} change${L.length===1?"":"s"} shown${logDone?"":" · more below"}`:"Every change made in the app: who, when, and what it was before and after";
+  T.innerHTML=!L.length?`<tbody><tr><td class="muted">${logBusy?"Loading…":"No changes found for this filter."}</td></tr></tbody>`:
+    `<thead><tr><th>When</th><th>Who</th><th>Area</th><th>What</th><th>Change</th></tr></thead><tbody>${L.map(x=>`<tr><td class="nw">${esc(new Date(x.at).toLocaleString("en-ZA",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}))}</td><td class="nw">${esc(x.who==="server"?"Sync":(x.who||"").split("@")[0]||"–")}</td><td class="nw">${esc(LOG_AREA[x.tbl]||x.tbl)}</td><td style="min-width:180px">${x.tbl==="units"&&units.some(u=>String(u.id)===String(x.row_id))?`<a href="#" data-ltu="${esc(x.row_id)}">${esc(logWhat(x))}</a>`:esc(logWhat(x))}</td><td style="min-width:260px">${logDetail(x)}</td></tr>`).join("")}</tbody>`;
+  $("#logMore").hidden=logDone||!logRows.length; }
+async function loadLog(reset){ if(logBusy) return; if(reset){ logRows=[]; logDone=false; }
+  logBusy=true; renderLog();
+  let q=sb.from("audit_log").select("id,at,tbl,row_id,action,who,changes").order("at",{ascending:false}).order("id",{ascending:false});
+  const w=$("#logWho").value, t=$("#logTbl").value, f=$("#logFrom").value, to=$("#logTo").value;
+  if(w==="people") q=q.neq("who","server"); else if(w==="server") q=q.eq("who","server");
+  if(t) q=q.eq("tbl",t); if(f) q=q.gte("at",f+"T00:00:00+02:00"); if(to) q=q.lte("at",to+"T23:59:59+02:00");
+  const {data,error}=await q.range(logRows.length, logRows.length+199);
+  logBusy=false; const N=$("#logNote");
+  if(error){ N.hidden=false; N.textContent=/audit_log/.test(error.message||"")?"The change log isn't switched on yet: run 20_database_update.sql and 22_database_update.sql in Supabase.":"Couldn't load the log: "+error.message; logDone=true; renderLog(); return; }
+  N.hidden=true; logRows=logRows.concat(data||[]); if((data||[]).length<200) logDone=true; renderLog(); }
+["logWho","logTbl","logFrom","logTo"].forEach(id=>$("#"+id).addEventListener("change",()=>loadLog(true)));
+$("#logQ").addEventListener("input",renderLog);
+$("#logMore").addEventListener("click",()=>loadLog(false));
+$("#logCsv").addEventListener("click",()=>{ const c=v=>`"${String(v??"").replace(/"/g,'""')}"`; const L=logShown();
+  const lines=[["When","Who","Area","What","Action","Field","Before","After"].map(c).join(",")];
+  L.forEach(x=>{ const base=[new Date(x.at).toLocaleString("en-ZA"), x.who==="server"?"Sync":x.who, LOG_AREA[x.tbl]||x.tbl, logWhat(x)];
+    if(x.action!=="update") lines.push([...base, x.action==="insert"?"Added":"Deleted","","",""].map(c).join(","));
+    else Object.entries(x.changes||{}).filter(([k])=>k!=="updated_by").forEach(([k,v])=>lines.push([...base,"Changed",LOG_FIELDS[k]||k, typeof v[0]==="object"&&v[0]?JSON.stringify(v[0]):v[0], typeof v[1]==="object"&&v[1]?JSON.stringify(v[1]):v[1]].map(c).join(","))); });
+  const a=document.createElement("a"); a.href=URL.createObjectURL(new Blob(["﻿"+lines.join("\r\n")],{type:"text/csv;charset=utf-8"})); a.download=`Stock Recon change log ${today()}.csv`; a.click(); });
 $("#dlgClose").addEventListener("click",()=>$("#dlg").close());
 $("#e-order").addEventListener("change",()=>{ if($("#e-order").value && $("#e-status").value==="in_stock"){ $("#e-status").value=$("#e-fees").value?"settled":"awaiting_fees"; calcBox(); }});
 $("#e-fees").addEventListener("change",()=>{ if($("#e-fees").value && $("#e-status").value==="awaiting_fees"){ $("#e-status").value="settled"; calcBox(); }});
