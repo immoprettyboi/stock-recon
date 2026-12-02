@@ -2688,7 +2688,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v157)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v158)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3196,7 +3196,7 @@ $("#checkTable").addEventListener("click",e=>{
 });
 
 function renderProducts(){
-  const names=[...new Set(units.map(u=>u.product))].sort();
+  const names=[...new Set([...units.map(u=>u.product), ...products.map(p=>p.product).filter(n=>n&&n!==IGNORE)])].sort();
   const list=[...products].sort((a,b)=>(a.product?1:0)-(b.product?1:0) || (a.takealot_title||"").localeCompare(b.takealot_title||""));
   const homeOf=g=>units.filter(u=>u.status==="in_stock" && u.location==="HOME" && (!u.condition||u.condition==="new") && (u.product===g || products.some(q=>q.product===g && q.takealot_title===u.product))).length;
   const ltCell=p=>{ if(!p.takealot_stock) return `<td class="muted">–</td>`;
@@ -3217,6 +3217,7 @@ function renderProducts(){
     <td><select data-sku="${esc(p.sku)}" aria-label="Your product for ${esc(p.takealot_title)}">
       <option value="">Not linked yet</option>
       <option value="${IGNORE}" ${p.product===IGNORE?"selected":""}>Don't track this product</option>
+      ${p.takealot_title&&!names.includes(p.takealot_title)?`<option value="${esc(p.takealot_title)}">➕ New product: ${esc(p.takealot_title)}</option>`:""}
       ${names.map(n=>`<option ${n===p.product?"selected":""}>${esc(n)}</option>`).join("")}
     </select></td></tr>`).join("")}</tbody>` : `<tbody><tr><td class="muted">Products appear here after the first sync.</td></tr></tbody>`;
   prFilter();
@@ -3260,7 +3261,7 @@ $("#prodTable").addEventListener("change", async e=>{
 
 /* ---------------- lists + render ---------------- */
 function renderLists(){
-  const prods=[...new Set(units.map(u=>u.product))].sort(), sups=[...new Set([...units.map(u=>u.supplier), ...(ledger||[]).map(r=>r.supplier)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));
+  const prods=[...new Set([...units.map(u=>u.product), ...products.map(p=>p.product).filter(n=>n&&n!==IGNORE)])].sort(), sups=[...new Set([...units.map(u=>u.supplier), ...(ledger||[]).map(r=>r.supplier)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));
   $("#dl-products").innerHTML=prods.map(p=>`<option value="${esc(p)}">`).join("");
   $("#dl-suppliers").innerHTML=sups.map(p=>`<option value="${esc(p)}">`).join("");
   const kl=$("#fLoc").value, ks=$("#fSup").value;
