@@ -3784,8 +3784,9 @@ def apply_leadtime_requests(ctx, cfg, auth, offers, log, sales=None):
             if not o or sku in asked:
                 continue
             target = home.get(f.get("product") or f.get("takealot_title"), 0) if int(f["leadtime_fixed"]) < 0 else int(f["leadtime_fixed"])
-            if (o.get("total_merchant_stock") or 0) != target:
-                wanted.append((None, sku, target))
+            nodays = int(((o.get("leadtime_days") or {}).get("minimum")) or 0) < 1
+            if (o.get("total_merchant_stock") or 0) != target or (target > 0 and nodays):
+                wanted.append((None, sku, target))      # also when the stock is right but the listing has no lead-time days yet
     except RuntimeError:
         pass                                          # before 11_database_update.sql
     if not wanted:
@@ -3800,8 +3801,20 @@ def apply_leadtime_requests(ctx, cfg, auth, offers, log, sales=None):
             if not mw:
                 mw = 51981                            # your own warehouse on Takealot
             before = o.get("total_merchant_stock") or 0
+            body = {"leadtime_stock": [{"merchant_warehouse_id": mw, "quantity": qty}]}
+            if qty > 0 and int(((o.get("leadtime_days") or {}).get("minimum")) or 0) < 1:
+                # a new listing with no lead-time days: set them with the stock (same as your other listings, else 4 working days)
+                try:
+                    ds0 = [int(((x.get("leadtime_days") or {}).get("minimum")) or 0) for x in by_sku.values() if (x.get("total_merchant_stock") or 0) > 0]
+                    body["leadtime_days"] = max([d for d in ds0 if d > 0] or [4])
+                except Exception:
+                    body["leadtime_days"] = 4
             r = ctx.request.patch(f"https://{API_HOST}/v2/offers/offer/{o['offer_id']}", headers={**auth, "content-type": "application/json"},
-                                  data=json.dumps({"leadtime_stock": [{"merchant_warehouse_id": mw, "quantity": qty}]}), timeout=60_000)
+                                  data=json.dumps(body), timeout=60_000)
+            if "leadtime_days" in body:
+                log(f"Lead-time stock: set lead-time days to {body['leadtime_days']} on {sku}: {'sent' if r.ok else 'refused'}.")
+                if r.ok:
+                    o["leadtime_days"] = {**(o.get("leadtime_days") or {}), "minimum": body["leadtime_days"]}
             errs = None
             try:
                 errs = (r.json() or {}).get("validation_errors")
