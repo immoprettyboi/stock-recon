@@ -1927,13 +1927,19 @@ function renderOverview(){
   $("#bySupplier").innerHTML=tbl(group("supplier"),"Supplier");
   $("#ppSub").textContent=$("#psSub").textContent=`Sales in ${mLabel}, before courier top-ups`;
   renderAdam();
-  const outLabel=o=>({sellable:"Back in Takealot stock",pending:"Pending at Takealot",removal:"Coming back to you",other:String(o||"")})[rKind(o)];
-  $("#retTable").innerHTML = monthRets.length ? `<thead><tr><th>Returned</th><th>Product</th><th>Order</th><th>Reason</th><th>Outcome</th><th>In the app</th></tr></thead><tbody>${monthRets.map(r=>{
+  // Takealot's own word first (Sellable / Pending sellable / Removal order), then what it means
+  const outLabel=o=>{ const k=rKind(o), t=String(o||""); return k==="sellable"?"Sellable":k==="pending"?(/sellable/i.test(t)?"Pending sellable":"Pending"):k==="removal"?(/removal/i.test(t)?"Removal order":t.charAt(0).toUpperCase()+t.slice(1)):t; };
+  const outNote={sellable:"back in your Takealot stock",pending:"Takealot is still checking it",removal:"coming back to you",other:""};
+  // returns Takealot hasn't decided on yet always show, whatever month is picked: they are still open
+  const openRets=rets.filter(r=>rKind(r.outcome)==="pending" && !monthRets.includes(r));
+  const showRets=[...openRets, ...monthRets];
+  $("#retSub").textContent=`From Takealot's View Returns · ${rets.filter(r=>rKind(r.outcome)==="pending").length} pending at Takealot${state.month==="all"?"":" (shown whatever the month)"}`;
+  $("#retTable").innerHTML = showRets.length ? `<thead><tr><th>Returned</th><th>Product</th><th>Order</th><th>Reason</th><th>Outcome</th><th>In the app</th></tr></thead><tbody>${showRets.map(r=>{
       const u=units.find(x=>x.order_id===r.order_id), k=rKind(r.outcome);
       const pill=k==="sellable"?"s-in_stock":k==="pending"?"s-return_takealot":k==="removal"?"s-return_me":"s-awaiting_fees";
       const app = u ? `<button class="btn small" type="button" data-id="${esc(u.id)}">${esc(STATUS[u.status]?.short||u.status)}</button>`
                     : `<span class="muted">${k==="sellable"?"unit back in stock / resold":"no unit linked"}</span>`;
-      return `<tr><td class="nw">${fd(r.return_date)}</td><td>${esc(r.title)}</td><td class="mono">${esc(r.order_id)}</td><td>${esc(r.reason)}${r.customer_comment&&!/^Return for customer cancellation/i.test(r.customer_comment)?`<div class="tal-st" style="white-space:normal;max-width:320px">“${esc(r.customer_comment)}”</div>`:""}</td><td><span class="pill ${pill}">${esc(outLabel(r.outcome))}</span></td><td>${app}</td></tr>`; }).join("")}</tbody>`
+      return `<tr><td class="nw">${fd(r.return_date)}</td><td>${esc(r.title)}</td><td class="mono">${esc(r.order_id)}</td><td>${esc(r.reason)}${r.customer_comment&&!/^Return for customer cancellation/i.test(r.customer_comment)?`<div class="tal-st" style="white-space:normal;max-width:320px">“${esc(r.customer_comment)}”</div>`:""}</td><td><span class="pill ${pill}">${esc(outLabel(r.outcome))}</span><div class="muted" style="font-size:12px">${outNote[k]}</div></td><td>${app}</td></tr>`; }).join("")}</tbody>`
     : `<tbody><tr><td class="muted">${rets.length?`No returns in ${esc(mLabel)}.`:"Returns appear here after the next sync (run 8_database_update.sql in Supabase first)."}</td></tr></tbody>`;
   renderOpex(monthOpex, XO, mLabel);
   $("#expTable").innerHTML = monthExp.length ? `<thead><tr><th>Date</th><th>What</th><th class="num">Amount</th></tr></thead><tbody>${monthExp.map(e=>`<tr><td class="nw">${fd(e.date)}</td><td>${esc(String(e.description).replace(/\s*\(topup\(stitch\)\)/i," (paid online)").replace(/\s*\(manual\)/i," (manual payment)"))}</td><td class="num">${R(e.amount)}</td></tr>`).join("")}</tbody><tfoot><tr><td colspan="2">Total for ${esc(mLabel)}</td><td class="num">${R(XD)}</td></tr></tfoot>`
@@ -2688,7 +2694,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v158)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v159)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
