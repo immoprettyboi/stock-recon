@@ -2409,6 +2409,10 @@ def fetch_all(cfg, headless, profile_dir: Path, downloads: Path, log):
             except Exception as e:
                 log("Lead-time cancel watch failed: " + repr(e)[:200])
             try:
+                sendin_advice(cfg, log)
+            except Exception as e:
+                log("Send-in advice failed: " + repr(e)[:200])
+            try:
                 inter_dc_fix(cfg, log)
             except Exception as e:
                 log("Inter DC check failed: " + repr(e)[:200])
@@ -3672,12 +3676,161 @@ def evening_summary(cfg, log):
         if u:
             fees = float(u["fees"]) if u.get("fees") is not None else gross * rate
             pr += gross - fees - float(u.get("cost") or 0)
-    rules = [r for r in db.select("price_rules", "select=enabled,winning") if r.get("enabled")]
-    won = sum(1 for r in rules if r.get("winning"))
-    body = (f"{n} sold · R{g:,.0f} sales · ≈R{pr:,.0f} profit" if n else "No sales today") + \
-           (f" · Buy Box on {won} of {len(rules)}" if rules else "")
-    notify(cfg, "📊 Today on Takealot", body.replace(",", " "), topic="price", log=log)
-    log("Evening summary sent: " + body)
+    lines = [f"{n} sold · R{g:,.0f} sales · ≈R{pr:,.0f} profit".replace(",", " ") if n else "No sales today"]
+    # Buy Box per listing: share of today's checks you held it (or the Best Price box)
+    try:
+        rules = [r for r in db.select("price_rules", "select=sku,enabled,winning") if r.get("enabled")]
+        titles = {str(p["sku"]): (p.get("product") or p.get("takealot_title") or str(p["sku"])) for p in db.select("products", "select=sku,product,takealot_title")}
+        obs = db.select("price_log", f"select=sku,note&action=eq.observe&at=gte.{start}&limit=5000")
+        tally = {}
+        for o in obs:
+            try:
+                d = json.loads(o.get("note") or "{}")
+            except Exception:
+                continue
+            t = tally.setdefault(str(o["sku"]), [0, 0, 0])
+            t[0] += 1
+            t[1] += 1 if d.get("win") else 0
+            t[2] += 1 if (not d.get("win") and d.get("slot") == "lowest_priced") else 0
+        short = lambda t: " ".join(str(t).replace("Playstation", "PS").replace("PlayStation", "PS").replace("PS 5", "PS5").split()[:4])[:26]
+        bb = []
+        for r in rules:
+            t = tally.get(str(r["sku"]))
+            if not t or t[0] < 3:
+                continue
+            w, b = round(100 * t[1] / t[0]), round(100 * t[2] / t[0])
+            bb.append(f"{short(titles.get(str(r['sku']), r['sku']))} {w}%" + (f" (+{b}% Best Price)" if b else ""))
+        if bb:
+            lines.append("Buy Box today: " + ", ".join(bb))
+        elif rules:
+            lines.append(f"Buy Box on {sum(1 for r in rules if r.get('winning'))} of {len(rules)}")
+    except Exception as e:
+        log("Evening summary, Buy Box part: " + repr(e)[:150])
+    # still to do: lead-time orders to ship, returns Takealot is still checking, sales to match
+    try:
+        todo = []
+        lt = db.select("takealot_sales", "select=order_id,sale_status&sale_status=in.(%22New%20Lead%20Time%20Order%22,%22Confirmed%20Shipment%22)")
+        if lt:
+            nn = sum(1 for x in lt if x.get("sale_status") == "New Lead Time Order")
+            todo.append(f"{len(lt)} lead-time order{'s' if len(lt) > 1 else ''} to ship" + (f" ({nn} not confirmed)" if nn else ""))
+        try:
+            got = db.select("app_state", "select=value&key=eq.leadtime_due")
+            orders = ((got[0].get("value") or {}).get("orders") or []) if got else []
+            late = sum(1 for o in orders if int(o.get("left") or 0) < 0)
+            soon = sum(1 for o in orders if 0 <= int(o.get("left") or 0) <= 1)
+            if late:
+                todo.append(f"{late} late")
+            if soon:
+                todo.append(f"{soon} due by tomorrow")
+        except Exception:
+            pass
+        pend = [x for x in db.select("takealot_returns", "select=return_id,outcome") if "pending" in str(x.get("outcome") or "").lower()]
+        if pend:
+            todo.append(f"{len(pend)} return{'s' if len(pend) > 1 else ''} pending at Takealot")
+        um2 = db.select("takealot_sales", "select=order_id&match_status=eq.unmatched&user_ignored=not.is.true&limit=50")
+        if um2:
+            todo.append(f"{len(um2)} sale{'s' if len(um2) > 1 else ''} to match")
+        if todo:
+            lines.append("To do: " + ", ".join(todo))
+    except Exception as e:
+        log("Evening summary, to-do part: " + repr(e)[:150])
+    try:
+        got = db.select("app_state", "select=value&key=eq.sendin_advice")
+        adv = ((got[0].get("value") or {}).get("items") or {}) if got else {}
+        if adv:
+            lines.append("Worth sending in: " + ", ".join(f"{a.get('n')} × {a.get('short') or k} to {a.get('dc')}" for k, a in list(adv.items())[:4]))
+    except Exception:
+        pass
+    body = " \n".join(lines)
+    notify(cfg, "📊 Today on Takealot", body, url="./?view=overview", topic="price", log=log, tag="evening")
+    log("Evening summary sent: " + " | ".join(lines))
+
+
+def sendin_advice(cfg, log):
+    """Listings where you are on lead time only and a seller with warehouse stock has the Buy Box: price can't win it,
+    stock in the warehouse can. Work out how many to send and where (app_state sendin_advice), and say so once on the phone."""
+    import math
+    import stockrecon_sync as S
+    db = S.DB(cfg["url"], cfg["key"])
+    DCS = ("JHB", "CPT", "DBN")
+    rules = [r for r in db.select("price_rules", "select=sku,enabled,winning,last_action,bb_price,my_price") if r.get("enabled") and not r.get("winning")]
+    prods = db.select("products", "select=sku,product,takealot_title,takealot_stock,takealot_status")
+    bysku = {str(p["sku"]): p for p in prods}
+    group = {}
+    for p in prods:
+        if p.get("product") and p["product"] != "__ignore__":
+            group[p.get("takealot_title") or ""] = p["product"]
+            group[p["product"]] = p["product"]
+    home = {}
+    for u in db.select("units", "select=product,condition&status=eq.in_stock&location=eq.HOME"):
+        if (u.get("condition") or "new") == "new":
+            gname = group.get(u["product"], u["product"])
+            home[gname] = home.get(gname, 0) + 1
+    try:
+        got = db.select("app_state", "select=value&key=eq.comp_stock")
+        comp = (got[0].get("value") or {}) if got else {}
+    except Exception:
+        comp = {}
+    try:
+        got = db.select("app_state", "select=value&key=eq.sendin_advice")
+        prev = ((got[0].get("value") or {}).get("items") or {}) if got else {}
+    except Exception:
+        prev = {}
+    short = lambda t: " ".join(str(t).replace("Playstation", "PS").replace("PlayStation", "PS").replace("PS 5", "PS5").split()[:5])[:34]
+    items = {}
+    for r in rules:
+        sku = str(r["sku"])
+        p = bysku.get(sku)
+        if not p or not p.get("takealot_stock") or "buyable" not in str(p.get("takealot_status") or "").lower() or "not" in str(p.get("takealot_status") or "").lower():
+            continue
+        g = p.get("product") or p.get("takealot_title")
+        st = p["takealot_stock"]
+        mine_wh = sum(int((st.get(dc) or {}).get(k) or 0) for dc in DCS for k in ("qty", "on_way", "receiving"))
+        if mine_wh > 0 or home.get(g, 0) < 1:
+            continue                                   # already in a warehouse (or on the way), or nothing at home to send
+        c = comp.get(sku) or {}
+        fresh = False
+        try:
+            fresh = (datetime.utcnow() - datetime.fromisoformat(str(c.get("at")).replace("Z", ""))).total_seconds() < 36 * 3600
+        except Exception:
+            pass
+        comp_wh = int(c.get("wh") or 0) if fresh else None
+        best_slot = str(r.get("last_action") or "").startswith("Best Price")
+        if not (best_slot or (comp_wh or 0) > 0):
+            continue                                   # no sign the Buy Box is held on warehouse stock
+        # where: the warehouse this product sells most from; how many: about a week of sales, never more than is at home
+        sold = {dc: 0 for dc in DCS}
+        for q in prods:
+            if (q.get("product") or q.get("takealot_title")) == g and q.get("takealot_stock"):
+                for dc in DCS:
+                    sold[dc] += int((q["takealot_stock"].get(dc) or {}).get("sold_30d") or 0)
+        dc = max(DCS, key=lambda d: sold[d]) if any(sold.values()) else "JHB"
+        mine_rate = sum(sold.values()) / 30.0
+        comp_rate = 0.0
+        try:
+            h = [x for x in (c.get("hist") or []) if x and x[1] is not None][-40:]
+            if len(h) >= 2:
+                drop = sum(max(0, int(h[i][1]) - int(h[i + 1][1])) for i in range(len(h) - 1))
+                days = max(0.5, (datetime.fromisoformat(str(h[-1][0]).replace("Z", "")) - datetime.fromisoformat(str(h[0][0]).replace("Z", ""))).total_seconds() / 86400)
+                comp_rate = drop / days
+        except Exception:
+            pass
+        rate = max(mine_rate, comp_rate)
+        n = int(min(home[g], max(1, math.ceil(rate * 7))))
+        why = (f"{c.get('name') or 'the competitor'} has {comp_wh} in the warehouse" if comp_wh else "a seller with warehouse stock is shown first") + \
+              f"; your {home[g]} {'is' if home[g] == 1 else 'are'} at home on lead time" + (f" · about {rate:.1f} sell a day" if rate >= 0.15 else "")
+        items[sku] = {"n": n, "dc": dc, "why": why, "home": home[g], "short": short(g), "title": g}
+    new = [k for k in items if k not in prev]
+    if items != prev:
+        _app_state(cfg, "sendin_advice", {"at": datetime.utcnow().isoformat() + "Z", "items": items})
+    for k in new[:3]:
+        a = items[k]
+        try:
+            notify(cfg, "📦 Worth sending in to win the Buy Box", f"{a['title']}: send {a['n']} to {a['dc']}. " + a["why"][0].upper() + a["why"][1:] + ".",
+                   url="./?view=price", topic="price", log=log, tag="sendin-" + k)
+        except Exception as e:
+            log("Send-in advice notification failed: " + repr(e)[:120])
+        log(f"Send-in advice: {a['title']}: {a['n']} to {a['dc']} ({a['why']}).")
 
 
 def balance_snapshot(ctx, auth, log):

@@ -814,6 +814,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <div class="brand">Stock Recon <small>Takealot</small></div>
       <div class="spacer"></div>
       <button class="btn small" type="button" id="cmdkBtn" aria-label="Search and jump to anything"><svg viewBox="0 0 24 24" aria-hidden="true" width="15" height="15" style="vertical-align:-2px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span class="cmdk-lbl"> Search</span><kbd class="cmdk-kbd">Ctrl K</kbd></button>
+      <button class="btn small" type="button" id="talAge" title="How old Takealot's figures are. Tap to check Takealot now." hidden>Takealot …</button>
       <label class="muted" for="month" style="font-size:12px">Sales month</label>
       <select id="month" aria-label="Sales month"></select>
       <button class="btn small look-btn" type="button" id="lookBtn" title="Switch between Glass dark and Glass light">Classic look</button>
@@ -832,6 +833,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <button class="tab" role="tab" aria-selected="false" data-view="price">Price fighter <span class="n" id="cntPf"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-view="removals">Removal orders <span class="n badge" id="cntRem"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-view="check">Stock check <span class="n badge" id="cntCheck"></span></button>
+      <button class="tab" role="tab" aria-selected="false" data-view="returns">Returns <span class="n badge" id="cntRet"></span></button>
       <button class="tab" role="tab" aria-selected="false" data-view="adjust">Stock adjustments</button>
       <button class="tab" role="tab" aria-selected="false" data-view="products">Takealot products</button>
       <button class="tab" role="tab" aria-selected="false" data-view="log">Change log</button>
@@ -890,10 +892,6 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
         <button class="btn small" type="button" id="adamSet">Update balance</button>
       </div>
       <div class="tscroll"><table id="expTable"></table></div>
-    </div>
-    <div class="panel">
-      <div class="sec-head"><h2>Returns</h2><p id="retSub">From Takealot's View Returns, by return date</p></div>
-      <div class="tscroll"><table id="retTable"></table></div>
     </div>
     <div class="panel">
       <div class="sec-head"><h2>Stock on hand</h2><p>Units not yet sold, by where they are</p></div>
@@ -1050,6 +1048,17 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
   </section>
 
   <!-- STOCK ADJUSTMENTS -->
+  <section id="view-returns" class="stack" hidden>
+    <div class="panel">
+      <div class="sec-head"><h2>Returns</h2><p id="retSub">From Takealot's View Returns, by return date</p></div>
+      <div class="filters">
+        <select id="retFilter" aria-label="Outcome"><option value="">Every outcome</option><option value="pending">Pending sellable</option><option value="sellable">Sellable</option><option value="removal">Removal order</option></select>
+        <select id="retWhen" aria-label="Period"><option value="month">The month picked at the top</option><option value="all">All time</option></select>
+        <input type="search" id="retQ" placeholder="Search product, order, reason…" aria-label="Search returns">
+      </div>
+      <div class="tscroll"><table id="retTable"></table></div>
+    </div>
+  </section>
   <section id="view-log" class="stack" hidden>
     <div class="panel">
       <div class="sec-head" style="justify-content:space-between"><div><h2>Change log</h2><p id="logSub">Every change made in the app: who, when, and what it was before and after</p></div>
@@ -1525,8 +1534,9 @@ function setView(v){
   if(!$("#view-"+v)) v="overview";
   state.view=v;
   document.querySelectorAll(".tab").forEach(b=>b.setAttribute("aria-selected", String(b.dataset.view===v)));
-  ["overview","stock","sales","match","add","ship","expenses","debtors","price","removals","check","adjust","products","log"].forEach(k=>$("#view-"+k).hidden=k!==v);
+  ["overview","stock","sales","match","add","ship","expenses","debtors","price","removals","check","returns","adjust","products","log"].forEach(k=>$("#view-"+k).hidden=k!==v);
   if(v==="log") setTimeout(()=>loadLog(true),0);
+  setTimeout(()=>{ try{ askFresh(false); }catch(e){} },0);                       // opening a screen with stale Takealot figures re-checks them
   try{ localStorage.setItem("sr-view",v); }catch(e){}
   if(window._lazyDirty && _lazyDirty[v]){ const f=_lazyDirty[v]; _lazyDirty[v]=false; try{ f(); }catch(e){ console.error(e); } }
   if(v==="add" && !$("#a-received").value) $("#a-received").value=today();
@@ -1549,6 +1559,7 @@ function setView(v){
     adjust:'<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>',
     check:'<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 13l2 2 4-4"/>',
     products:'<path d="M6 7h12l-1 13H7z"/><path d="M9 7a3 3 0 0 1 6 0"/>',
+    returns:'<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M9 13l2 2 4-4"/>',
     log:'<path d="M12 7v5l3 2"/><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v4h4"/>',
     more:'<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
     menu:'<path d="M4 7h16M4 12h16M4 17h10"/>'
@@ -1621,6 +1632,7 @@ $("#otpBox").addEventListener("submit", async e=>{ e.preventDefault();
   const { error } = await sb.from("sync_runs").insert({ requested:true, message:"otp:"+code });
   if(error) toast("Couldn't send the PIN: "+errMsg(error)); else { $("#otpCode").value=""; toast("PIN sent. The PC logs in within a few seconds."); } });
 function renderSync(){
+  try{ renderFresh(); }catch(e){}
   const dot=$("#syncDot");
   if(!lastRun){ $("#syncTitle").textContent="Takealot sync: not run yet"; $("#syncMsg").textContent="Install the sync on the PC and run it once. Sales, fees and returns will then fill in every 30 minutes."; dot.style.background="var(--muted)"; return; }
   const when = lastRun.finished_at || lastRun.started_at;
@@ -1931,16 +1943,19 @@ function renderOverview(){
   const outLabel=o=>{ const k=rKind(o), t=String(o||""); return k==="sellable"?"Sellable":k==="pending"?(/sellable/i.test(t)?"Pending sellable":"Pending"):k==="removal"?(/removal/i.test(t)?"Removal order":t.charAt(0).toUpperCase()+t.slice(1)):t; };
   const outNote={sellable:"back in your Takealot stock",pending:"Takealot is still checking it",removal:"coming back to you",other:""};
   // returns Takealot hasn't decided on yet always show, whatever month is picked: they are still open
+  const rf=$("#retFilter").value, rq=($("#retQ").value||"").trim().toLowerCase(), rAll=$("#retWhen").value==="all";
   const openRets=rets.filter(r=>rKind(r.outcome)==="pending" && !monthRets.includes(r));
-  const showRets=[...openRets, ...monthRets];
-  $("#retSub").textContent=`From Takealot's View Returns · ${rets.filter(r=>rKind(r.outcome)==="pending").length} pending at Takealot${state.month==="all"?"":" (shown whatever the month)"}`;
+  const showRets=(rAll?rets:[...openRets, ...monthRets]).filter(r=>(!rf||rKind(r.outcome)===rf) && (!rq||[r.title,r.order_id,r.reason,r.customer_comment,r.dc].join(" ").toLowerCase().includes(rq)));
+  const nPend=rets.filter(r=>rKind(r.outcome)==="pending").length;
+  $("#cntRet").textContent=nPend||"";
+  $("#retSub").textContent=`From Takealot's View Returns · ${showRets.length} shown · ${nPend} pending at Takealot${rAll||state.month==="all"?"":" (pending ones show whatever the month)"}`;
   $("#retTable").innerHTML = showRets.length ? `<thead><tr><th>Returned</th><th>Product</th><th>Order</th><th>Reason</th><th>Outcome</th><th>In the app</th></tr></thead><tbody>${showRets.map(r=>{
       const u=units.find(x=>x.order_id===r.order_id), k=rKind(r.outcome);
       const pill=k==="sellable"?"s-in_stock":k==="pending"?"s-return_takealot":k==="removal"?"s-return_me":"s-awaiting_fees";
       const app = u ? `<button class="btn small" type="button" data-id="${esc(u.id)}">${esc(STATUS[u.status]?.short||u.status)}</button>`
                     : `<span class="muted">${k==="sellable"?"unit back in stock / resold":"no unit linked"}</span>`;
       return `<tr><td class="nw">${fd(r.return_date)}</td><td>${esc(r.title)}</td><td class="mono">${esc(r.order_id)}</td><td>${esc(r.reason)}${r.customer_comment&&!/^Return for customer cancellation/i.test(r.customer_comment)?`<div class="tal-st" style="white-space:normal;max-width:320px">“${esc(r.customer_comment)}”</div>`:""}</td><td><span class="pill ${pill}">${esc(outLabel(r.outcome))}</span><div class="muted" style="font-size:12px">${outNote[k]}</div></td><td>${app}</td></tr>`; }).join("")}</tbody>`
-    : `<tbody><tr><td class="muted">${rets.length?`No returns in ${esc(mLabel)}.`:"Returns appear here after the next sync (run 8_database_update.sql in Supabase first)."}</td></tr></tbody>`;
+    : `<tbody><tr><td class="muted">${rets.length?`No returns for this filter in ${esc(rAll?"all time":mLabel)}.`:"Returns appear here after the next sync (run 8_database_update.sql in Supabase first)."}</td></tr></tbody>`;
   renderOpex(monthOpex, XO, mLabel);
   $("#expTable").innerHTML = monthExp.length ? `<thead><tr><th>Date</th><th>What</th><th class="num">Amount</th></tr></thead><tbody>${monthExp.map(e=>`<tr><td class="nw">${fd(e.date)}</td><td>${esc(String(e.description).replace(/\s*\(topup\(stitch\)\)/i," (paid online)").replace(/\s*\(manual\)/i," (manual payment)"))}</td><td class="num">${R(e.amount)}</td></tr>`).join("")}</tbody><tfoot><tr><td colspan="2">Total for ${esc(mLabel)}</td><td class="num">${R(XD)}</td></tr></tfoot>`
     : `<tbody><tr><td class="muted">No delivery costs in ${esc(mLabel)}.</td></tr></tbody>`;
@@ -2603,7 +2618,7 @@ function renderPrice(){
   $("#cntPf").textContent = losing||"";
   t.innerHTML=`<thead><tr><th>Listing</th><th class="num">Your price</th><th>Buy Box</th><th class="num">Floor</th><th>On</th><th>Mode</th><th>Floor rule</th><th class="num">Ceiling</th><th>At the floor</th><th class="num">Step</th><th class="num">Check every</th><th>Raise when winning</th><th class="num">Max / day</th><th></th></tr></thead><tbody>${list.map(p=>{
     const r=pfRules.find(x=>x.sku===p.sku)||{}, o=p.takealot_stock.OFFER||{}, k=esc(p.sku);
-    const bb = r.last_checked ? (r.winning?`<span class="pill s-settled">You</span> R ${Math.round(r.bb_price).toLocaleString("en-ZA")}`:`<span class="pill s-return_me">Competitor</span> R ${Math.round(r.bb_price||0).toLocaleString("en-ZA")}`)+`<div class="tal-st">${esc(r.last_action||"")} · ${ago(r.last_checked)}</div>`+(()=>{ const c=(appState.comp_stock||{})[r.sku]; return c && !r.winning && (Date.now()-new Date(c.at))<36e5 ? `<div class="tal-st"><b>${esc(c.name||"Competitor")}: ${c.wh??c.n} at Takealot${c.lt?` + ${c.lt} on lead time`:""}</b> · counted ${ago(c.at)}</div>` : ""; })() : '<span class="muted">not checked yet</span>';
+    const bb = r.last_checked ? (r.winning?`<span class="pill s-settled">You</span> R ${Math.round(r.bb_price).toLocaleString("en-ZA")}`:`<span class="pill s-return_me">Competitor</span> R ${Math.round(r.bb_price||0).toLocaleString("en-ZA")}`)+`<div class="tal-st">${esc(r.last_action||"")} · ${ago(r.last_checked)}</div>`+(()=>{ const c=(appState.comp_stock||{})[r.sku]; return c && !r.winning && (Date.now()-new Date(c.at))<36e5 ? `<div class="tal-st"><b>${esc(c.name||"Competitor")}: ${c.wh??c.n} at Takealot${c.lt?` + ${c.lt} on lead time`:""}</b> · counted ${ago(c.at)}</div>` : ""; })()+(()=>{ const a=((appState.sendin_advice||{}).items||{})[r.sku]; return a && !r.winning ? `<div class="tal-st" style="white-space:normal;max-width:300px;color:var(--warn)"><b>Send ${a.n} to ${esc(a.dc)}</b> to win the Buy Box: ${esc(a.why||"")}</div>` : ""; })() : '<span class="muted">not checked yet</span>';
     return `<tr data-pf="${k}">
       <td class="prod">${esc(p.takealot_title)}<div class="tal-st mono">${k}</div></td>
       <td class="num">${R0(r.my_price||o.price||0)}</td><td style="min-width:200px">${bb}</td>
@@ -2694,7 +2709,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v159)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v160)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3320,6 +3335,24 @@ async function loadUnitHistory(id){
     x.action==="insert"?"Added":x.action==="delete"?"Deleted":Object.entries(x.changes||{}).filter(([k])=>k!=="updated_by").map(([k,v])=>`<b>${esc(FIELD_NAMES[k]||k)}</b>: ${esc(show(v[0]))} → ${esc(show(v[1]))}`).join("<br>")}</td></tr>`).join("")}</tbody>`;
   $("#eHistWrap").hidden=false;
 }
+["retFilter","retWhen"].forEach(id=>$("#"+id).addEventListener("change",()=>renderOverview()));
+$("#retQ").addEventListener("input",()=>renderOverview());
+/* ---------------- How fresh Takealot's figures are: shown on every screen, re-checked by itself when stale ---------------- */
+let _freshAsk=0;
+function talWhen(){ return lastRun ? (lastRun.finished_at||lastRun.started_at) : null; }
+function renderFresh(){ const b=$("#talAge"); if(!b) return; const w=talWhen(); b.hidden=!w; if(!w) return;
+  const running=lastRun && !lastRun.finished_at, asked=Date.now()-_freshAsk<120000, m=Math.floor((Date.now()-new Date(w))/60000);
+  b.textContent=running||asked?"Takealot: checking…":m<1?"Takealot: just now":m<60?`Takealot: ${m} min ago`:`Takealot: ${Math.floor(m/60)} h ago`;
+  b.style.borderColor=running||asked?"":m>=45?"var(--bad)":m>=12?"var(--warn)":""; b.style.color=m>=45&&!running&&!asked?"var(--bad)":""; }
+async function askFresh(manual){ const w=talWhen(); if(!w || !sb || !me) return;
+  if(lastRun && !lastRun.finished_at) return;                                   // a sync is already running
+  if(Date.now()-_freshAsk < (manual?20000:8*60000)) return;                      // asked a moment ago
+  if(!manual && Date.now()-new Date(w) < 10*60000) return;                       // fresh enough
+  _freshAsk=Date.now(); renderFresh();
+  try{ await sb.from("sync_runs").insert({requested:true, message:"Requested from the app"}); }catch(e){} }
+$("#talAge").addEventListener("click",()=>{ askFresh(true); toast("Checking Takealot now: about a minute"); });
+setInterval(renderFresh, 20000);
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden) setTimeout(()=>askFresh(false),1500); });
 /* ---------------- Change log: every change, who made it, before and after ---------------- */
 const LOG_AREA={units:"Stock unit",expenses:"Expense",supplier_ledger:"Supplier payment",price_rules:"Price fighter",products:"Takealot product",stock_adjustments:"Stock adjustment",
   leadtime_requests:"Lead-time stock",barcodes:"Barcode",takealot_recons:"Takealot recon",takealot_pos:"Shipment",takealot_sales:"Sale",app_state:"Setting",courier_shipments:"Courier booking"};
@@ -3601,6 +3634,15 @@ $("#addForm").addEventListener("submit", async e=>{
   const base={ product:$("#a-product").value.trim(), supplier:$("#a-supplier").value.trim(), location:$("#a-location").value, stock_type:$("#a-type").value,
     received:$("#a-received").value, po:$("#a-po").value.trim(), cost:num($("#a-cost").value)||0, status:"in_stock", source:"app", condition:$("#a-cond").value,
     ...(noinv?{}:{invoice_no:inv}) };
+  // the same stock added twice (it has happened): ask before saving anything that looks like a lot added in the last 7 days
+  { const g0=grpName(base.product), sup0=base.supplier.toLowerCase(), cut=Date.now()-7*864e5;
+    const dupSn=sns.filter(x=>units.some(u=>u.sn && u.sn.toLowerCase()===x.toLowerCase()));
+    if(dupSn.length && !confirm(`${dupSn.length===1?"This serial number is":"These serial numbers are"} already in the app:\n${dupSn.slice(0,6).join("\n")}\n\nAdd anyway?`)) return;
+    const rec=units.filter(u=>new Date(u.created_at)>cut && (u.supplier||"").toLowerCase()===sup0 && grpName(u.product)===g0 && (+u.cost||0)===base.cost && (u.source||"app")==="app");
+    const lots={}; rec.forEach(u=>{ const k=String(u.created_at).slice(0,15); (lots[k]=lots[k]||[]).push(u); });       // added in the same ten minutes = one lot
+    const same=Object.values(lots).filter(L=>L.length===qty || (inv && L.some(u=>(u.invoice_no||"").toLowerCase()===inv.toLowerCase())));
+    if(same.length){ const L=same.sort((a,b)=>String(b[0].created_at).localeCompare(String(a[0].created_at)))[0], w=new Date(L[0].created_at);
+      if(!confirm(`This looks like stock you already added.\n\n${L.length} × ${g0}\n${base.supplier} · ${R(base.cost)} each${L[0].invoice_no?` · invoice ${L[0].invoice_no}`:""}\nadded ${w.toLocaleDateString("en-ZA",{weekday:"long",day:"numeric",month:"short"})} at ${w.toLocaleTimeString("en-ZA",{hour:"2-digit",minute:"2-digit"})}${L[0].created_by?` by ${String(L[0].created_by).split("@")[0]}`:""}\n\nIs this NEW stock on top of that?\nOK = yes, add ${qty} more · Cancel = no, it's the same stock`)) return; } }
   // paid upfront = usually not here yet: units without a serial get a reminder to add it when the stock arrives
   const upfrontNoSn=$("#a-paid").value==="upfront";
   const rows=Array.from({length:qty},(_,i)=>({...base, sn:sns[i]||"", ...(!sns[i]?{comment:upfrontNoSn?"[serial needed] Paid upfront: add the serial number when it arrives.":"[serial needed]"}:{})}));   // any unit saved without a serial gets a reminder
