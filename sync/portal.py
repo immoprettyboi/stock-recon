@@ -1182,6 +1182,7 @@ def _fight_one(ctx, page, db, rule, prod, auth, log):
         try:
             db.patch("price_log", f"sku=eq.{sku}&new_price=eq.{int(pend['price'])}&action=neq.failed&at=gt.{(datetime.utcnow() - timedelta(minutes=30)).isoformat()}Z",
                      {"note": f"live on Takealot after {delay // 60}m{delay % 60:02d}s via {pend.get('via', 'portal')}" +
+                              (f" · competitor's move seen within {pend['gap']:g}s, answered {pend['react']:g}s later" if pend.get("react") is not None else "") +
                               (" · ✅ you got the Buy Box" if bb_seller == mine else " · competitor still ahead")})
         except Exception:
             pass
@@ -1197,6 +1198,15 @@ def _fight_one(ctx, page, db, rule, prod, auth, log):
         my_price = float(live["mine"])                     # what Takealot shows now (e.g. after a manual change)
     import stockrecon_sync as _S
     ck = _S.__dict__.setdefault("_FCACHE", {}).setdefault(sku, {})   # kept on the main module: survives portal.py reloads
+    # speed, measured: how long since this listing was last looked at (a competitor's change can have sat unseen at most
+    # that long), and the moment a competitor's price was first seen to have moved
+    _nowr = _time.time()
+    _gap = (_nowr - ck["read_at"]) if ck.get("read_at") else None
+    ck["read_at"] = _nowr
+    _om = live.get("other_min")
+    if ck.get("om_seen") is not None and _om != ck.get("om_seen"):
+        ck["comp_at"], ck["comp_gap"] = _nowr, _gap
+    ck["om_seen"] = _om
     fkey = tuple(rule.get(k) for k in ("floor_mode", "floor_price", "min_profit", "min_profit_pct"))
     if _time.time() - ck.get("floor_at", 0) > 300 or ck.get("fkey") != fkey:   # floor changes with stock / sales / your settings
         ck["floor"], ck["floor_at"], ck["fkey"] = _floor_for(db, rule, prod), _time.time(), fkey
@@ -1370,6 +1380,10 @@ def _fight_one(ctx, page, db, rule, prod, auth, log):
                 log(f"Price fighter: {title}: R{my_price:,.0f} → R{target:,.0f} (Buy Box R{bb_price:,.0f}, {'you' if winning else bb_seller}){' · ' + snipe_note if snipe_note else ''}.")
                 tm = _tload()
                 tm.setdefault("pending", {})[sku] = {"price": int(target), "sent": int(sent_at), "via": via}
+                if ck.get("comp_at") and sent_at - ck["comp_at"] < 120:        # this change answers a competitor's move
+                    tm["pending"][sku]["react"] = round(sent_at - ck["comp_at"], 1)
+                    tm["pending"][sku]["gap"] = round(ck.get("comp_gap") or 0, 1)
+                    ck["comp_at"] = None
                 (tm.get("fails") or {}).pop(sku, None)          # went through: the hiccup counter starts again
                 _tsave(tm)
                 alerts.append((("🔺 Price raised" if action == "raised" else "🔻 Price lowered" if action == "lowered" else "↩️ Back up to your ceiling" if action == "reset" else "➡️ Staying just above the competitor" if action == "follow" else "🔻 Down to your floor"),
