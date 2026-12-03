@@ -537,7 +537,13 @@ def notify(cfg, title, body, url="./", topic="price", log=None, tag=None):
         if log:
             log("Notifications: couldn't install pywebpush.")
         return
-    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag or topic})
+    if not tag:
+        # no subject given: one slot per kind of message and product (the text before the first ":" or "·"), so a message
+        # about one listing never wipes another listing's message off the phone
+        import zlib
+        subj = str(body).split(":")[0].split("·")[0].strip()[:50]
+        tag = f"{topic}-{zlib.crc32((str(title)[:14] + '|' + subj).encode('utf-8')) % 100000}"
+    payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag})
     results = []
     for x in subs:
         who = (x.get("user_email") or "?").split("@")[0]
@@ -1509,7 +1515,8 @@ def _fight_one(ctx, page, db, rule, prod, auth, log):
     _tsave(tm)
     for t, b in alerts:
         try:
-            notify(cfgn, t, b, url="./?view=price", topic="price", log=log)
+            # one notification per listing on the phone: a new one replaces that listing's last one, not another listing's
+            notify(cfgn, t, b, url="./?view=price", topic="price", log=log, tag="pf-" + str(sku))
         except Exception as e:
             log("Notification failed: " + repr(e)[:120])
 
