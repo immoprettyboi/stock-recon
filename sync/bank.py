@@ -148,7 +148,11 @@ def process(db, rows, since: str, log, source_name: str, dry=False):
         cands = [e for e in existing if e["category"] in ("salary", "expense", "courier_topup", "adam_delivery")
                  and str(e["date"])[:7] == d[:7] and abs(float(e["amount"] or 0) - amount) < 0.01
                  and not (e.get("raw") or {}).get("bank_matched")
-                 and (c is None or c["category"] != "salary" or e["category"] == "salary")]
+                 and (c is None or c["category"] != "salary" or e["category"] == "salary")
+                 # a courier top-up / Adam delivery is only "the same payment" when the bank line is about that
+                 # (a R500 fuel stop is not the R500 Courier Guy top-up of the same month)
+                 and (e["category"] != "courier_topup" or re.search(r"courier|tcg", desc, re.I))
+                 and (e["category"] != "adam_delivery" or re.search(r"adam", desc, re.I))]
         dd = lambda e: abs((date.fromisoformat(str(e["date"])[:10]) - date.fromisoformat(d)).days)
         words = set(re.findall(r"[a-z]{3,}", desc.lower())) - {"payment", "purchase", "scheduled", "loan", "pos", "fnb", "app"}
         same = lambda e: -len(words & set(re.findall(r"[a-z]{3,}", str(e.get("description") or "").lower())))
