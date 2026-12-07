@@ -1010,6 +1010,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
         <div class="field"><label for="a-paid">Paid for?</label><select id="a-paid"><option value="paid">Yes, paid now</option><option value="owe">No, I owe the supplier</option><option value="upfront">Already paid upfront (before it arrived)</option></select><span class="hint" id="paidHint"></span></div>
         <div class="field"><label for="a-received">Date received</label><input id="a-received" type="date" required></div>
         <div class="field"><label for="a-location">Location</label><select id="a-location"><option>HOME</option><option value="INBOUND">On the way to me (not here yet)</option><option>JHB</option><option>CPT</option><option>DBN</option></select></div>
+        <div class="field" id="a-pudoField" hidden><label for="a-pudo">Coming by Pudo locker?</label><select id="a-pudo"><option value="">Not linked to a booking</option></select><span class="hint">Pick the booking: you're told which unit it is when the parcel is ready to collect</span></div>
         <div class="field"><label for="a-cond">Condition</label><select id="a-cond"><option value="new">New</option><option value="used">Used</option><option value="faulty">Faulty</option></select><span class="hint" id="condHint"></span></div>
         <div class="field"><label for="a-type">Type of stock</label><select id="a-type"><option>ICASA</option><option>TDRA</option></select></div>
         <div class="field"><label for="a-po">Takealot PO number</label><input id="a-po" inputmode="numeric" placeholder="Blank if not sent in yet"></div>
@@ -1854,7 +1855,7 @@ function renderOverview(){
   units.filter(u=>u.source==="sync" && !Number(u.cost) && !u.flag).forEach(u=>items.push({u, tag:"Details", t:`Enter supplier and cost · ${u.product}`, d:u.comment||""}));
   { const G={}; units.filter(snNeeded).forEach(u=>{ const k=snKey(u); (G[k]=G[k]||[]).push(u); });
     Object.entries(G).forEach(([k,L])=>items.push({snkey:k, tag:"Serials", t:`Add serial numbers · ${L.length} × ${L[0].product}${L[0].invoice_no?` (${L[0].invoice_no})`:""}`,
-      d:/Paid upfront/.test(L[0].comment||"") ? `Paid upfront${L[0].location==="INBOUND"?" · on the way to you (not on Takealot lead time yet)":""}${L[0].received?` · bought ${fd(L[0].received)}`:""}. When it arrives, tap here and scan each serial: that books it in at HOME.`
+      d:/Paid upfront/.test(L[0].comment||"") ? `Paid upfront${L[0].location==="INBOUND"?" · on the way to you (not on Takealot lead time yet)":""}${(p=>p?` · Pudo ${p.waybill}${p.status?": "+shipLabel(p.status):""}`:"")(pudoOf(L[0]))}${L[0].received?` · bought ${fd(L[0].received)}`:""}. When it arrives, tap here and scan each serial: that books it in at HOME.`
         : `Added without serial numbers${L[0].supplier?` · ${L[0].supplier}`:""}${L[0].received?` · ${fd(L[0].received)}`:""}. Tap here and scan each serial.`})); }
   units.filter(u=>u.flag && !(u.status==="return_me" && u.location==="HOME")).forEach(u=>items.push({u, tag:"Check", t:`Check · ${u.product}`, d:u.comment||""}));
   recons.filter(r=>r.claim_status==="open" && r.missing_units>0).forEach(r=>items.push({go:"check", tag:"Claim", t:`Claim lost stock from Takealot · ${MONL[+r.month.slice(5)-1]} ${r.month.slice(0,4)}`, d:`${r.missing_units} unit${r.missing_units>1?"s":""} missing in Takealot's Stock Recon · claim ${R(Number(r.claim_value))}. Download the recon and e-mail it to Takealot.`}));
@@ -2108,7 +2109,7 @@ function renderLedger(){
   $("#ledger tbody").innerHTML=L2.map(u=>`<tr tabindex="0" data-id="${esc(u.id)}" class="row-s-${u.status}">
     <td class="prod">${esc(u.product)}${u.condition&&u.condition!=="new"?`<span class="cond">${u.condition==="used"?"USED":"FAULTY"}</span>`:""}${u.flag?`<span class="flag" title="${esc(u.comment)}">CHECK</span>`:""}</td>
     <td><span class="pill s-${u.status}">${esc(stLabel(u))}</span>${talLine(u)?`<div class="tal-st">${esc(talLine(u))}</div>`:""}</td>
-    <td>${esc(u.supplier||"")}</td><td>${esc(u.location==="INBOUND"?"On the way":u.location)}${onWay(u)?`<div class="tal-st">🚚 on the way, not received yet</div>`:""}</td>
+    <td>${esc(u.supplier||"")}</td><td>${esc(u.location==="INBOUND"?"On the way":u.location)}${u.location==="INBOUND"?(p=>p?`<div class="tal-st">📦 Pudo ${esc(p.waybill)}${p.status?" · "+esc(shipLabel(p.status)):""}</div>`:"")(pudoOf(u)):""}${onWay(u)?`<div class="tal-st">🚚 on the way, not received yet</div>`:""}</td>
     <td class="nw">${fd(u.received)}${u.arrived_at?`<div class="tal-st">back home ${fd(u.arrived_at)}</div>`:""}</td>
     <td class="mono">${esc(u.po||"")}</td><td class="mono">${esc(u.order_id||"")}</td><td>${esc(u.invoice_no||"")}</td><td class="mono-s">${esc(u.sn||"")}</td>
     <td class="num">${R(u.cost)}</td></tr>`).join("") || `<tr><td colspan="${LCOLS.length}" class="muted">No units match these filters.</td></tr>`;
@@ -2283,7 +2284,7 @@ function renderAdjust(){
   const kl=$("#adjLoc").value; $("#adjLoc").innerHTML=`<option value="">Any location</option>`+LOCS.map(l=>`<option value="${l}">${l==="INBOUND"?"On the way to me":l}</option>`).join(""); $("#adjLoc").value=kl;
   const L=adjPool(), sel=new Set([...document.querySelectorAll(".adj-cb:checked")].map(c=>c.value));
   t.innerHTML = !$("#adjProd").value ? `<tbody><tr><td class="muted">Pick a product to see its units in stock.</td></tr></tbody>` : L.length ? `<thead><tr><th><input type="checkbox" id="adjAll" aria-label="Select all"></th><th>Added</th><th>Supplier</th><th>Location</th><th>Received</th><th>Serial</th><th>Invoice</th><th class="num">Cost</th><th>Note</th></tr></thead><tbody>${L.map(u=>`<tr>
-      <td><input type="checkbox" class="adj-cb" value="${esc(u.id)}" ${sel.has(u.id)?"checked":""}></td><td class="nw">${soldWhen({sold_date:u.created_at})}</td><td>${esc(u.supplier||"")}</td><td>${esc(u.location==="INBOUND"?"On the way":u.location)}${onWay(u)?`<div class="tal-st">🚚 on the way, not received yet</div>`:""}</td>
+      <td><input type="checkbox" class="adj-cb" value="${esc(u.id)}" ${sel.has(u.id)?"checked":""}></td><td class="nw">${soldWhen({sold_date:u.created_at})}</td><td>${esc(u.supplier||"")}</td><td>${esc(u.location==="INBOUND"?"On the way":u.location)}${u.location==="INBOUND"?(p=>p?`<div class="tal-st">📦 Pudo ${esc(p.waybill)}${p.status?" · "+esc(shipLabel(p.status)):""}</div>`:"")(pudoOf(u)):""}${onWay(u)?`<div class="tal-st">🚚 on the way, not received yet</div>`:""}</td>
       <td class="nw">${fd(u.received)}</td><td class="mono">${esc(u.sn||"–")}</td><td>${esc(u.invoice_no||"–")}</td><td class="num">${R(u.cost)}</td><td style="min-width:180px">${esc(String(u.comment||"").slice(0,80))}</td></tr>`).join("")}</tbody>`
     : `<tbody><tr><td class="muted">No unsold units of this product in stock.</td></tr></tbody>`;
   adjCount();
@@ -2526,16 +2527,41 @@ function adamShips(){
       status:done, direction:"to_takealot", cost:e.amount, note:e.description,
       expected_delivery_from: r.dropped ? null : e.date, created_at:e.date, when: r.dropped ? `handed to Adam ${fd(r.dropped_at||e.date)} · he delivers ${fd(e.date)}` : `planned ${fd(e.date)}` }; });
 }
+/* Units linked to a Pudo locker booking: app_state pudo_links = {waybill: [unit ids]} */
+const pudoLinks=()=>appState.pudo_links||{};
+const pudoOf=u=>{ const L=pudoLinks(); const w=Object.keys(L).find(k=>(L[k]||[]).includes(u.id)); return w ? ((appState.pudo_shipments||{}).list||[]).find(x=>x.waybill===w) || {waybill:w,status:""} : null; };
+const pudoOpen=x=>!/cancel|collected-by|complete/i.test(x.status||"");
+async function pudoSave(L){ Object.keys(L).forEach(k=>{ if(!(L[k]||[]).length) delete L[k]; });
+  const {error}=await sb.from("app_state").upsert({key:"pudo_links", value:L, updated_at:new Date().toISOString()},{onConflict:"key"});
+  if(error){ toast("Couldn't save the link: "+error.message); return false; } appState.pudo_links=L; render(); return true; }
+async function pudoLink(waybill, ids){ const L=JSON.parse(JSON.stringify(pudoLinks()));
+  Object.keys(L).forEach(k=>L[k]=(L[k]||[]).filter(i=>!ids.includes(i)));                    // a unit sits in one parcel only
+  L[waybill]=[...new Set([...(L[waybill]||[]), ...ids])]; return pudoSave(L); }
+async function pudoUnlink(waybill, id){ const L=JSON.parse(JSON.stringify(pudoLinks())); L[waybill]=(L[waybill]||[]).filter(i=>i!==id); return pudoSave(L); }
+function pudoOptions(){ const f=$("#a-pudoField"), sel=$("#a-pudo"); if(!f) return; const L=((appState.pudo_shipments||{}).list||[]).filter(pudoOpen), keep=sel.value;
+  f.hidden = $("#a-location").value!=="INBOUND" || !L.length;
+  sel.innerHTML=`<option value="">Not linked to a booking</option>`+L.map(x=>`<option value="${esc(x.waybill||"")}">${esc(x.waybill||"")} · ${esc(shipLabel(x.status))}${x.from?` · from ${esc(String(x.from).slice(0,30))}`:""}</option>`).join("");
+  if([...sel.options].some(o=>o.value===keep)) sel.value=keep; if(f.hidden) sel.value=""; }
 function renderPudo(){
   const t=$("#pudoTable"); if(!t) return; const st=appState.pudo_status, L=(appState.pudo_shipments||{}).list||[], has=!!(appState.pudo||{}).has_key;
   $("#pudoForm").hidden = has && st && st.ok;
   $("#pudoSub").textContent = !has ? "Paste your Pudo API key to see your locker bookings here" : !st ? "Key saved: your bookings appear within 10 minutes" :
     st.ok ? `${st.count} booking${st.count===1?"":"s"} · updated ${String(st.at).slice(11,16)} · you get a notification when a parcel is ready to collect` : `⚠️ Pudo didn't accept the key (${st.error}). Check it and paste it again.`;
-  t.innerHTML = L.length ? `<thead><tr><th>Tracking</th><th>Created</th><th>From</th><th>To</th><th>Status</th><th>Expected</th><th>Reference</th></tr></thead><tbody>${L.map(x=>`<tr>
+  const links=pudoLinks(), taken=new Set(Object.values(links).flat());
+  const free=units.filter(u=>u.status==="in_stock" && u.location==="INBOUND" && !taken.has(u.id));     // bought, not here yet, not in a parcel
+  const opt=free.map(u=>`<option value="${esc(u.id)}">${esc(String(u.product||"").slice(0,44))} · ${esc(u.supplier||"")}${u.received?` · bought ${fd(u.received)}`:""}</option>`).join("");
+  t.innerHTML = L.length ? `<thead><tr><th>Tracking</th><th>Created</th><th>From</th><th>To</th><th>Status</th><th>Expected</th><th>Reference</th><th>What's inside</th></tr></thead><tbody>${L.map(x=>{
+    const mine=(links[x.waybill]||[]).map(id=>units.find(u=>u.id===id)).filter(Boolean);
+    return `<tr>
     <td class="mono">${esc(x.waybill||"")}</td><td class="nw">${esc(String(x.created||"").slice(0,10))}</td><td>${esc(x.from||"")}</td><td>${esc(x.to||"")}</td>
     <td><span class="pill ${/deliver|collected-by|complete/i.test(x.status)?"s-settled":/cancel/i.test(x.status)?"s-in_stock":/fail|return/i.test(x.status)?"s-return_me":"s-awaiting_fees"}">${esc(shipLabel(x.status))}</span></td>
-    <td class="nw">${x.eta?fd(x.eta):""}</td><td>${esc(x.ref||"")}</td></tr>`).join("")}</tbody>` : "";
+    <td class="nw">${x.eta?fd(x.eta):""}</td><td>${esc(x.ref||"")}</td>
+    <td style="min-width:230px">${mine.map(u=>`<div><a href="#" data-ltu="${esc(u.id)}">${esc(u.product||"")}</a> <span class="muted">${esc(u.sn||"no serial")}${u.location==="INBOUND"?"":" · booked in"}</span> <button class="btn small" type="button" data-pudo-un="${esc(x.waybill)}|${esc(u.id)}" title="Take this unit off the booking" style="padding:0 6px">✕</button></div>`).join("")}
+      ${pudoOpen(x)&&free.length?`<select data-pudo-add="${esc(x.waybill||"")}" aria-label="Link a unit to this booking" style="margin-top:4px;max-width:260px"><option value="">＋ Link a unit that's on its way…</option>${opt}</select>`:(!mine.length?`<span class="muted">${pudoOpen(x)?"No unit marked “On the way to me” to link":"–"}</span>`:"")}</td></tr>`; }).join("")}</tbody>` : "";
+  pudoOptions();
 }
+document.addEventListener("change",e=>{ const a=e.target.closest("[data-pudo-add]"); if(a && a.value){ pudoLink(a.dataset.pudoAdd,[a.value]).then(ok=>ok&&toast("Linked to Pudo "+a.dataset.pudoAdd)); } if(e.target.id==="a-location") pudoOptions(); });
+document.addEventListener("click",e=>{ const b=e.target.closest("[data-pudo-un]"); if(b){ const [w,id]=b.dataset.pudoUn.split("|"); pudoUnlink(w,id); } });
 $("#pudoForm").addEventListener("submit",async e=>{ e.preventDefault(); const k=$("#pudoKey").value.trim(); if(!k){ toast("Paste the API key first"); return; }
   const {error}=await sb.from("app_state").upsert({key:"pudo", value:{api_key:k, has_key:true, set_by:me?.email||null}, updated_at:new Date().toISOString()},{onConflict:"key"});
   $("#pudoKey").value="";
@@ -2709,7 +2735,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v160)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v161)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3657,7 +3683,8 @@ $("#addForm").addEventListener("submit", async e=>{
     const b0=Math.round(supplierOwed(base.supplier).bal*100)/100;      // keeps any upfront payment / amounts already recorded
     await sb.from("supplier_ledger").insert({ supplier:base.supplier, kind:"balance", amount:b0, date:today(), note:"Started counting with new stock", created_by:me?.email||null });
   }
-  const {error}=await sb.from("units").insert(rows);
+  const {data:made,error}=await sb.from("units").insert(rows).select("id");
+  if(!error && base.location==="INBOUND" && $("#a-pudo").value && (made||[]).length){ try{ await pudoLink($("#a-pudo").value, made.map(x=>x.id)); }catch(e){} }
   if(!error && ledger!==null && paid && payAmt>0){
     const pay={ supplier:base.supplier, kind:"payment", amount:payAmt, date:base.received||today(), note:how==="upfront"?`Paid upfront, before it arrived: ${qty} × ${base.product}`:`Paid on purchase: ${qty} × ${base.product}`, created_by:me?.email||null };
     const r1=await sb.from("supplier_ledger").insert(noinv?pay:{...pay, invoice_no:inv});

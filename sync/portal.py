@@ -3329,11 +3329,32 @@ def pudo_sync(cfg, log):
     seen["pudo"] = {p["waybill"]: p["status"] for p in ships if p["waybill"]}
     if not _seen_save(seen) or first:
         return
+    # units the app linked to a booking (app_state pudo_links = {waybill: [unit ids]}): say what is inside the parcel
+    inside = {}
+    try:
+        if changed:
+            got = db.select("app_state", "select=value&key=eq.pudo_links")
+            links = (got[0].get("value") or {}) if got else {}
+            ids = [i for p in changed for i in (links.get(p["waybill"]) or [])]
+            if ids:
+                us = {u["id"]: u for u in db.select("units", f"select=id,product,supplier&id=in.({','.join(ids)})")}
+                for p in changed:
+                    names = {}
+                    for i in links.get(p["waybill"]) or []:
+                        if i in us:
+                            names[us[i]["product"]] = names.get(us[i]["product"], 0) + 1
+                    if names:
+                        inside[p["waybill"]] = ", ".join(f"{n} × {t}" for t, n in names.items())
+    except Exception as e:
+        log("Pudo: couldn't read the linked units: " + repr(e)[:120])
     for p in changed:
         nice = p["status"].replace("-", " ")
+        ready = bool(re.search(r"delivered|ready-for-collection|in-locker", p["status"], re.I))
         try:
-            notify(cfg, ("📦 Pudo parcel ready to collect" if re.search(r"delivered|ready-for-collection|in-locker", p["status"], re.I) else "📦 Pudo parcel: " + nice),
-                   f"{p['waybill']}" + (f" · {p['ref']}" if p.get("ref") else "") + (f" · from {p['from']}" if p.get("from") else "") + f" · {nice}",
+            notify(cfg, ("📦 Pudo parcel ready to collect" if ready else "📦 Pudo parcel: " + nice),
+                   f"{p['waybill']}" + (f" · {inside[p['waybill']]}" if inside.get(p["waybill"]) else "") + (f" · {p['ref']}" if p.get("ref") else "") +
+                   (f" · from {p['from']}" if p.get("from") else "") + f" · {nice}" +
+                   (". When you have it, scan the serial in the app to book it in." if ready and inside.get(p["waybill"]) else ""),
                    url="./?view=ship", topic="price", log=log, tag=f"pudo-{p['waybill']}")
         except Exception as e:
             log("Pudo notification failed: " + repr(e)[:120])
