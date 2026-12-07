@@ -443,7 +443,7 @@ def takealot_recon(ctx, cfg, auth, log):
 
 def receive_returns(cfg, rows, log):
     """A Courier Guy shipment from a Takealot DC to us shows Delivered -> book in the units it carried.
-    Units from a shipment Takealot rejected (good stock) go straight to In stock at HOME.
+    Units from a shipment Takealot rejected arrive at HOME but stay held (off lead time) until approved in the app.
     Removal-order units (customer returns, often defective) are marked as arrived at HOME for you to check first."""
     import stockrecon_sync as S
     delivered = {r["id"]: r for r in rows if r["direction"] == "from_takealot" and r["status"] == "delivered"}
@@ -474,13 +474,22 @@ def receive_returns(cfg, rows, log):
             # stock Takealot turned away at receiving (rejected / refused / booking exception) was never sold: it has no
             # customer order on it. That is your own good stock coming home, not a removal order.
             if "Takealot rejected" in c or re.search(r"refused|rejected|booking exception", c, re.I) or not (u.get("order_id") or "").strip():
-                body = {"status": "in_stock", "location": "HOME", "flag": False, "updated_at": now, "po": "",
-                        "comment": (c + f" Arrived back {day} on {x['waybill']}: in stock at HOME.").strip()}
+                # Never straight back on sale: Takealot turned it away for a reason (often a damaged box). It waits at HOME,
+                # off lead time, until it is approved in the app ("Rejected stock back with you").
+                if u.get("location") == "HOME":
+                    continue
+                body = {"location": "HOME", "flag": True, "updated_at": now, "po": "",
+                        "comment": (f"Arrived back {day} on {x['waybill']}: rejected stock, waiting for your approval before it goes on sale. " + c).strip()}
                 try:
                     db.patch("units", f"id=eq.{u['id']}", body | {"arrived_at": day})
                 except RuntimeError:
                     db.patch("units", f"id=eq.{u['id']}", body)
-                log(f"  Arrived on {x['waybill']}: {u['product']} set to In stock at HOME.")
+                log(f"  Arrived on {x['waybill']}: {u['product']} is at HOME, held until you approve it.")
+                try:
+                    notify(cfg, "📥 Rejected stock is back: approve it", f"{u['product']} arrived on {x['waybill']}. It is held off lead time until you approve it in the app.",
+                           url="./?view=overview", topic="price", log=log, tag="rej-" + str(u["id"])[:8])
+                except Exception:
+                    pass
             elif u.get("location") != "HOME":
                 body = {"location": "HOME", "flag": True, "updated_at": now,
                         "comment": (f"Arrived back {day} on {x['waybill']}. Check it on the Removal orders tab: Back in stock (used) "

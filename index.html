@@ -863,6 +863,10 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <div class="sec-head"><h2>Needs you</h2><p id="attnSub"></p></div>
       <div class="attn" id="attn"></div>
     </div>
+    <div class="panel" id="rejPanel" hidden>
+      <div class="sec-head"><h2>📥 Rejected stock back with you</h2><p id="rejSub">Stock Takealot turned away at receiving. It stays off lead time until you approve it.</p></div>
+      <div class="tscroll"><table id="rejTable"></table></div>
+    </div>
     <div class="panel" id="ltPanel" hidden>
       <div class="sec-head" style="justify-content:space-between"><div><h2>📦 Lead-time orders to ship</h2><p id="ltSub"></p></div>
         <button class="btn small" type="button" id="ltCheck">Check Takealot now</button></div>
@@ -1782,7 +1786,7 @@ document.addEventListener("click",e=>{ const a=e.target.closest("[data-ltu]"); i
 document.addEventListener("DOMContentLoaded",()=>{ const b=document.getElementById("ltCheck"); if(b) b.addEventListener("click",async()=>{ b.disabled=true; b.textContent="Checking…";
   try{ await sb.from("sync_runs").insert({requested:true, message:"Requested from the app"}); }catch(e){} setTimeout(()=>{ b.disabled=false; b.textContent="Check Takealot now"; },90000); }); });
 function renderOverview(){
-  renderPayout(); renderWatch(); renderLeadOrders();
+  renderPayout(); renderWatch(); renderLeadOrders(); renderRejected();
   const sold=units.filter(u=>SOLD.has(u.status) && inMonth(u));
   const G=sold.reduce((s,u)=>s+(u.gross||0),0), F=sold.reduce((s,u)=>s+(u.fees||0),0), C=sold.reduce((s,u)=>s+(u.cost||0),0), P=G-F-C;
   const awaiting=sold.filter(u=>u.status==="awaiting_fees").length;
@@ -1841,6 +1845,8 @@ function renderOverview(){
   // ---- Needs you: only things that need an action from you
   const items=[];
   if(lastRun && lastRun.ok===false) items.push({go:"overview", tag:"Sync", t:"Takealot sync needs you", d:lastRun.message||""});
+  { const rj=units.filter(u=>typeof isRejHome==="function" && isRejHome(u)); if(rj.length) items.push({go:"overview", tag:"Approve", t:`Approve rejected stock · ${rj.length} unit${rj.length>1?"s":""} back from Takealot`,
+      d:`${[...new Set(rj.map(u=>u.product))].join(", ")}. Held off lead time until you decide: see “Rejected stock back with you” below.`}); }
   if(lastRun && !lastRun.finished_at && /^Takealot code needed/.test(lastRun.message||"")) items.push({go:"overview", tag:"Sync", t:"Enter Takealot's PIN", d:"Takealot emailed a one-time PIN; type it in the box on the sync card at the top"});
   { const c=courierHealth(); if(c.state==="bad") items.push({go:"overview", tag:"Sync", t:"Courier Guy sync needs you", d:c.msg}); }
   { const nb=expenses.filter(e=>e.category==="bank_review"); if(nb.length) items.push({go:"expenses", tag:"Bank", t:`Sort ${nb.length} bank payment${nb.length>1?"s":""}`, d:`From your FNB statement: ${R(nb.reduce((a,e)=>a+e.amount,0))} the app doesn't know yet. Pick what each one is.`}); }
@@ -2585,8 +2591,28 @@ function renderShips(){
   renderPOs(); renderPudo(); renderBack();
 }
 /* units on their way home (Return: me): where they are, which waybill, and how long they've waited */
+// Stock Takealot refused at receiving that has arrived home: held (status return_me at HOME, never sold, so no order on it)
+// until you decide. Nothing here counts as home stock, so it can't go out on a lead-time order.
+const isRejHome=u=>u.status==="return_me" && u.location==="HOME" && !u.order_id && !u.removal_order_id && u.condition!=="faulty";
+function renderRejected(){ const P=$("#rejPanel"); if(!P) return; const L=units.filter(isRejHome); P.hidden=!L.length; if(!L.length) return;
+  $("#rejSub").textContent=`${L.length} unit${L.length>1?"s":""} Takealot turned away at receiving. Held off lead time until you approve.`;
+  $("#rejTable").innerHTML=`<thead><tr><th>Product</th><th>Serial</th><th>Back since</th><th>Note</th><th>Your decision</th></tr></thead><tbody>${L.map(u=>`<tr>
+    <td><a href="#" data-ltu="${esc(u.id)}">${esc(u.product)}</a></td><td class="mono">${esc(u.sn||"no serial")}</td><td class="nw">${u.arrived_at?fd(u.arrived_at):""}</td>
+    <td style="white-space:normal;max-width:300px" class="muted">${esc(String(u.comment||"").slice(0,140))}</td>
+    <td class="nw"><button class="btn primary small" type="button" data-rej="new" data-rejid="${esc(u.id)}">Approve: sell as new</button> <button class="btn small" type="button" data-rej="used" data-rejid="${esc(u.id)}">Sell as used</button> <button class="btn small" type="button" data-rej="faulty" data-rejid="${esc(u.id)}">Faulty</button></td></tr>`).join("")}</tbody>`; }
+document.addEventListener("click",async e=>{ const b=e.target.closest("[data-rej]"); if(!b) return; const u=units.find(x=>x.id===b.dataset.rejid); if(!u) return; const k=b.dataset.rej;
+  const c=String(u.comment||"");
+  const body = k==="new" ? {status:"in_stock", location:"HOME", flag:false, comment:(`Approved ${today()} by ${(me?.email||"").split("@")[0]}: back on sale as new. `+c).trim()}
+    : k==="used" ? {status:"in_stock", location:"HOME", flag:false, condition:"used", product:/\(used\)$/i.test(u.product)?u.product:`${u.product} (Used)`, comment:(`Approved ${today()}: back in stock as a USED item (not brand new). `+c).trim()}
+    : {condition:"faulty", location:"HOME", flag:false, comment:(`Faulty (checked ${today()}): kept out of stock. `+c).trim()};
+  if(k==="new" && !confirm(`Put this unit back on sale as NEW?\n\n${u.product}\n${u.sn||"no serial"}\n\nIt will count as home stock and go onto Takealot lead time.`)) return;
+  b.disabled=true; const {error}=await sb.from("units").update(body).eq("id",u.id);
+  if(error){ toast("Couldn't save: "+error.message); b.disabled=false; return; }
+  toast(k==="new"?"Approved: back on sale as new":k==="used"?"Back in stock as a used item":"Marked as faulty");
+  try{ await sb.from("sync_runs").insert({requested:true, message:"Requested from the app"}); }catch(_){}
+  loadAll(); });
 function renderBack(){
-  const L=units.filter(u=>u.status==="return_me"), cb=appState.coming_back||{};
+  const L=units.filter(u=>u.status==="return_me" && !isRejHome(u) && !(u.location==="HOME" && u.condition==="faulty")), cb=appState.coming_back||{};
   $("#backPanel").hidden=!L.length; if(!L.length) return;
   const rows=L.map(u=>{ const sh=ships.find(x=>String(x.id)===String(u.courier_shipment_id||"")), since=(cb[u.id]||{}).since||String(u.updated_at||"").slice(0,10);
     const days=since?Math.max(0,Math.round((new Date(today())-new Date(since))/864e5)):null;
@@ -2735,7 +2761,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v161)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v162)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
