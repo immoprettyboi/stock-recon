@@ -470,7 +470,9 @@ def receive_returns(cfg, rows, log):
         day = str(x.get("delivered_at") or now)[:10]
         for u in mine:
             c = (u.get("comment") or "").strip()
-            if "Takealot rejected" in c:
+            # stock Takealot turned away at receiving (rejected / refused / booking exception) was never sold: it has no
+            # customer order on it. That is your own good stock coming home, not a removal order.
+            if "Takealot rejected" in c or re.search(r"refused|rejected|booking exception", c, re.I) or not (u.get("order_id") or "").strip():
                 body = {"status": "in_stock", "location": "HOME", "flag": False, "updated_at": now, "po": "",
                         "comment": (c + f" Arrived back {day} on {x['waybill']}: in stock at HOME.").strip()}
                 try:
