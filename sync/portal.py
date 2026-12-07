@@ -9,6 +9,7 @@ This file is reloaded on every sync run, so updates apply without restarting.
 """
 from __future__ import annotations
 import json
+import re
 import math
 from urllib.parse import quote
 from datetime import date, datetime, timedelta
