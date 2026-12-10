@@ -1044,6 +1044,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <form class="inline" id="pudoForm" autocomplete="off" style="flex-wrap:wrap" hidden>
         <input id="pudoKey" type="password" placeholder="Paste your Pudo API key" autocomplete="off" style="flex:1 1 280px"><button class="btn primary small" type="submit">Save key</button>
         <span class="note">Pudo website → sign in → Settings → API keys → Create API Key. Only the server uses it.</span></form>
+      <label class="note inline" id="pudoAllWrap" hidden><input type="checkbox" id="pudoAll" style="width:auto"> Show finished bookings</label>
       <div class="tscroll"><table id="pudoTable"></table></div>
     </div>
     <div class="panel">
@@ -2553,7 +2554,12 @@ function renderPudo(){
   const links=pudoLinks(), taken=new Set(Object.values(links).flat());
   const free=units.filter(u=>u.status==="in_stock" && u.location==="INBOUND" && !taken.has(u.id));     // bought, not here yet, not in a parcel
   const opt=free.map(u=>`<option value="${esc(u.id)}">${esc(String(u.product||"").slice(0,44))} · ${esc(u.supplier||"")}${u.received?` · bought ${fd(u.received)}`:""}</option>`).join("");
-  t.innerHTML = L.length ? `<thead><tr><th>Tracking</th><th>Created</th><th>From</th><th>To</th><th>Status</th><th>Expected</th><th>Reference</th><th>What's inside</th></tr></thead><tbody>${L.map(x=>{
+  // a booking is finished once it is delivered / collected / cancelled AND every unit linked to it has been booked in
+  // (serial scanned). A delivered parcel with a unit still "on the way" stays in view: it's waiting for you at the locker.
+  const done=x=>/deliver|collected|complete|cancel/i.test(x.status||"") && !(links[x.waybill]||[]).some(id=>(units.find(u=>u.id===id)||{}).location==="INBOUND");
+  const nDone=L.filter(done).length, showAll=$("#pudoAll").checked, V=showAll?L:L.filter(x=>!done(x));
+  $("#pudoAllWrap").hidden=!nDone; if(nDone) $("#pudoAllWrap").lastChild.textContent=` Show ${nDone} finished booking${nDone>1?"s":""}`;
+  t.innerHTML = !V.length && L.length ? `<tbody><tr><td class="muted">No open Pudo bookings. ${nDone} finished.</td></tr></tbody>` : L.length ? `<thead><tr><th>Tracking</th><th>Created</th><th>From</th><th>To</th><th>Status</th><th>Expected</th><th>Reference</th><th>What's inside</th></tr></thead><tbody>${V.map(x=>{
     const mine=(links[x.waybill]||[]).map(id=>units.find(u=>u.id===id)).filter(Boolean);
     return `<tr>
     <td class="mono">${esc(x.waybill||"")}</td><td class="nw">${esc(String(x.created||"").slice(0,10))}</td><td>${esc(x.from||"")}</td><td>${esc(x.to||"")}</td>
@@ -2564,6 +2570,7 @@ function renderPudo(){
   pudoOptions();
 }
 document.addEventListener("change",e=>{ const a=e.target.closest("[data-pudo-add]"); if(a && a.value){ pudoLink(a.dataset.pudoAdd,[a.value]).then(ok=>ok&&toast("Linked to Pudo "+a.dataset.pudoAdd)); } if(e.target.id==="a-location") pudoOptions(); });
+$("#pudoAll").addEventListener("change",renderPudo);
 document.addEventListener("click",e=>{ const b=e.target.closest("[data-pudo-un]"); if(b){ const [w,id]=b.dataset.pudoUn.split("|"); pudoUnlink(w,id); } });
 $("#pudoForm").addEventListener("submit",async e=>{ e.preventDefault(); const k=$("#pudoKey").value.trim(); if(!k){ toast("Paste the API key first"); return; }
   const {error}=await sb.from("app_state").upsert({key:"pudo", value:{api_key:k, has_key:true, set_by:me?.email||null}, updated_at:new Date().toISOString()},{onConflict:"key"});
@@ -2758,7 +2765,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v165)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v166)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
