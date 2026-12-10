@@ -1049,6 +1049,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
     </div>
     <div class="panel">
       <div class="sec-head"><h2>Takealot POs</h2><p>Every shipment you've made to Takealot: what was in it, sent vs received, and what the courier charged</p></div>
+      <label class="note inline" id="poAllWrap" hidden><input type="checkbox" id="poAll" style="width:auto"> Show finished POs</label>
       <div class="tscroll"><table id="poTable"></table></div>
     </div>
   </section>
@@ -2496,8 +2497,12 @@ const poText=po=>{ if(!po) return ""; const p=poRow(po); return [po, p&&contents
 const shipText=x=>[x.waybill,x.reference,x.takealot_dc,x.status,shipLabel(x.status),cleanNote(x.note),x.collection_name,x.delivery_name,poText(poOf(x))].join(" ").toLowerCase();
 function renderPOs(){
   const all=$("#shipAll").checked, q=shipQ();
-  const L=pos.filter(p=>q ? [poText(p.po), (courierFor(p.po)||{}).waybill].join(" ").toLowerCase().includes(q)
-    : (all || !/received|closed|cancel/i.test(p.status||"") || (Date.now()-new Date(p.due_date))<21*864e5));
+  // finished = Takealot has received / closed / cancelled it, and no unit refused on it is still on its way back to you.
+  // Finished POs are tucked away (tick the box to see them); a search always looks through everything.
+  const poDone=p=>/received|closed|cancel/i.test(p.status||"") && !units.some(u=>u.status==="return_me" && u.location!=="HOME" && String(u.comment||"").includes(p.po));
+  const nDone=pos.filter(poDone).length, showDone=all || $("#poAll").checked;
+  $("#poAllWrap").hidden=!nDone || !!q; if(nDone) $("#poAllWrap").lastChild.textContent=` Show ${nDone} finished PO${nDone>1?"s":""}`;
+  const L=pos.filter(p=>q ? [poText(p.po), (courierFor(p.po)||{}).waybill].join(" ").toLowerCase().includes(q) : (showDone || !poDone(p)));
   if(!pos.length){ $("#poTable").innerHTML=`<tbody><tr><td class="muted">Takealot POs appear here after the next sync (run 7_database_update.sql in Supabase first).</td></tr></tbody>`; return; }
   let tot=0;
   $("#poTable").innerHTML=`<thead><tr><th>PO</th><th>To</th><th>Due</th><th>Status</th><th>Contents</th><th class="num">Sent</th><th class="num">Received</th><th>Courier</th><th class="num">Delivery cost</th><th>Units</th></tr></thead><tbody>${L.map(p=>{
@@ -2571,6 +2576,7 @@ function renderPudo(){
 }
 document.addEventListener("change",e=>{ const a=e.target.closest("[data-pudo-add]"); if(a && a.value){ pudoLink(a.dataset.pudoAdd,[a.value]).then(ok=>ok&&toast("Linked to Pudo "+a.dataset.pudoAdd)); } if(e.target.id==="a-location") pudoOptions(); });
 $("#pudoAll").addEventListener("change",renderPudo);
+$("#poAll").addEventListener("change",()=>renderPOs());
 document.addEventListener("click",e=>{ const b=e.target.closest("[data-pudo-un]"); if(b){ const [w,id]=b.dataset.pudoUn.split("|"); pudoUnlink(w,id); } });
 $("#pudoForm").addEventListener("submit",async e=>{ e.preventDefault(); const k=$("#pudoKey").value.trim(); if(!k){ toast("Paste the API key first"); return; }
   const {error}=await sb.from("app_state").upsert({key:"pudo", value:{api_key:k, has_key:true, set_by:me?.email||null}, updated_at:new Date().toISOString()},{onConflict:"key"});
@@ -2765,7 +2771,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v166)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v167)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
