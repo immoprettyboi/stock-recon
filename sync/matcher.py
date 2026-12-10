@@ -232,7 +232,9 @@ def match(sales: list[dict], units: list[dict], sku_map: dict[str, str], since: 
         picked = []
         method = None
         for _ in range(qty):
+            # only brand-new stock is sold on a listing: a used or faulty unit is never put on a customer's order
             pool = [u for u in units if u["status"] == "in_stock" and not u.get("order_id")
+                    and (u.get("condition") or "new") == "new"
                     and group(u["product"]) == product and u not in picked]
             cand = []
             if s["po"]:
