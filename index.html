@@ -1887,10 +1887,7 @@ function renderOverview(){
       && ((appState.claims||{})["po:"+p.po]||{}).status!=="skip" && ((appState.claims||{})["po:"+p.po]||{}).status!=="paid"
       && poExplained(p.po) < p.qty_sending-p.qty_received)          // the missing ones are known: Takealot refused them and they're coming back
     .forEach(p=>items.push({go:"ship", tag:"Check", t:`PO ${p.po}: Takealot received ${p.qty_received} of ${p.qty_sending}`, d:`${contents(p)} · find out what happened to the rest (rejected, kept or lost)`}));
-  // new listings on Takealot (found by the sync) that aren't linked to your stock yet
-  Object.entries(appState.new_listings||{}).forEach(([sku,x])=>{ const p=products.find(q=>q.sku===sku);
-    if(!p || p.product || (Date.now()-new Date(x.first_seen+"T12:00:00Z"))>14*864e5) return;
-    items.push({go:"products", tag:"New", t:`New listing: ${p.takealot_title||x.title}`, d:`Found on Takealot ${fd(x.first_seen)}. Link it to your stock on the Takealot products page, and set lead time if you sell it from HOME.`}); });
+  // (new Takealot listings no longer get a tile here: Add stock offers every listing and links it on saving)
   // lead time switched on, but the listing has no lead-time days on Takealot: Takealot refuses lead-time stock until it has them
   products.filter(p=>p.leadtime_fixed!=null && p.product!==IGNORE && p.takealot_stock && !(+((p.takealot_stock.LEADTIME||{}).days)>0) && !/^disabled/i.test(p.takealot_status||""))
     .forEach(p=>items.push({go:"products", tag:"Lead time", t:`${p.takealot_title||p.product}: no lead-time days on Takealot`, d:"Takealot won't take lead-time stock until the listing has lead-time days. The sync sets 4 days by itself when it can; if this stays, set them in Manage My Offers."}));
@@ -2761,7 +2758,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v164)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v165)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
