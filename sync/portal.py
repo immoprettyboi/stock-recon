@@ -4607,13 +4607,14 @@ def mark_collected_shipped(ctx, cfg, auth, log):
 
 
 def allocate_po_units(cfg, rows, log):
-    """A new shipment (PO) you created to send stock in: put that many of your HOME units on it, at its warehouse.
-    Lead-time POs are left to the sales matching (the unit sold on that order goes on the PO)."""
+    """A shipment (PO) you created to send stock in: put that many of your HOME units on it, at its warehouse.
+    A lead-time PO can carry stock too (you add 10 units to the shipment that takes two orders in): the units sold on
+    its orders are placed by the sales matching, and only what is on the PO beyond those orders is taken from HOME."""
     import stockrecon_sync as S
     db = S.DB(cfg["url"], cfg["key"])
-    today = date.today().isoformat()
-    new = [r for r in rows if not r.get("leadtime") and (r.get("due_date") or "") >= today
-           and "cancel" not in str(r.get("status") or "").lower() and r.get("items")]
+    since = (date.today() - timedelta(days=10)).isoformat()         # a PO can be topped up after its first due date
+    new = [r for r in rows if (r.get("due_date") or "") >= since and r.get("items")
+           and not re.search(r"cancel|receiv|closed", str(r.get("status") or ""), re.I)]
     if not new:
         return
     # a PO Takealot already rejected a shipment on: what goes on it again is up to you (re-send / Adam), never auto-filled
@@ -4633,18 +4634,33 @@ def allocate_po_units(cfg, rows, log):
             if n:
                 grp_of_name[n] = g
     units = db.select("units", "select=id,product,status,location,po,order_id,condition,received,comment")
+    pos_in = ",".join(str(r["po"]) for r in new)
+    try:                                                           # the orders riding on these POs (lead-time orders)
+        sold = db.select("takealot_sales", f"select=po,sku,qty,sale_status&po=in.({pos_in})")
+    except Exception:
+        sold = []
     now = datetime.utcnow().isoformat() + "Z"
     for r in new:
         dc = str(r.get("warehouse") or r.get("facility") or "")[:3].upper()
         if dc not in ("JHB", "CPT", "DBN"):
             continue
+        want, bulk = {}, {}
         for it in r["items"]:
             g = grp_of_sku.get(str(it.get("sku")))
-            want = int(it.get("qty") or 0)
-            if not g or want <= 0:
-                continue
-            on_po = [u for u in units if u.get("po") == r["po"] and grp_of_name.get(u["product"], u["product"]) == g]
-            need = want - len(on_po)
+            if g and int(it.get("qty") or 0) > 0:
+                want[g] = want.get(g, 0) + int(it.get("qty") or 0)
+                if int(it.get("qty") or 0) >= 2:                   # an order is its own line of 1; a stock top-up is a bigger line
+                    bulk[g] = bulk.get(g, 0) + int(it.get("qty") or 0)
+        for g, n_want in want.items():
+            orders = sum(int(x.get("qty") or 1) for x in sold if str(x.get("po")) == str(r["po"]) and grp_of_sku.get(str(x.get("sku"))) == g
+                         and "cancel" not in str(x.get("sale_status") or "").lower())
+            sold_on = sum(1 for u in units if u.get("po") == r["po"] and u["status"] != "in_stock" and grp_of_name.get(u["product"], u["product"]) == g)
+            orders = max(orders, sold_on)
+            stock_on = [u for u in units if u.get("po") == r["po"] and u["status"] == "in_stock" and grp_of_name.get(u["product"], u["product"]) == g]
+            need = n_want - orders - len(stock_on)
+            if r.get("leadtime"):
+                # on a lead-time PO only the bigger lines are stock; never take a HOME unit for a line that is an order
+                need = min(need, bulk.get(g, 0) - len(stock_on))
             if need <= 0:
                 continue
             pool = [u for u in units if u["status"] == "in_stock" and u.get("location") == "HOME" and not u.get("order_id")
