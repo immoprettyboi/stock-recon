@@ -1002,6 +1002,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <div class="scanbar">
         <input id="a-scan" placeholder="Scan here: box barcode, then each IMEI / serial" aria-label="Scan a barcode" autocomplete="off" enterkeyhint="done">
         <button class="btn" type="button" id="camBtn">📷 Scan with camera</button>
+        <label class="btn" for="addPhotos" style="cursor:pointer">🖼 Serials from photos</label><input id="addPhotos" type="file" accept="image/*" multiple hidden>
       </div>
       <p class="note" id="scanMsg" style="margin:6px 0 14px">With a USB or Bluetooth scanner, click in the box above and scan. Scan the box barcode to pick the product, then each unit's IMEI / serial: the quantity counts up by itself.</p>
       <form class="grid" id="addForm" autocomplete="off">
@@ -1327,7 +1328,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
 </dialog>
 
 <dialog id="snDlg" aria-labelledby="snTitle">
-  <div class="dlg-head"><h2 id="snTitle">Add serial numbers</h2><div class="spacer"></div><button class="btn" id="snCam" type="button">📷 Camera</button><button class="btn primary" id="snSave" type="button">Save</button><button class="btn" id="snClose" type="button">Close</button></div>
+  <div class="dlg-head"><h2 id="snTitle">Add serial numbers</h2><div class="spacer"></div><button class="btn" id="snCam" type="button">📷 Camera</button><label class="btn" for="snPhotos" style="cursor:pointer">🖼 From photos</label><input id="snPhotos" type="file" accept="image/*" multiple hidden><button class="btn primary" id="snSave" type="button">Save</button><button class="btn" id="snClose" type="button">Close</button></div>
   <div class="dlg-body">
     <p class="note" id="snInfo" style="margin:0"></p>
     <div class="scanbar"><input id="snScan" placeholder="Scan each serial / IMEI: it goes into the next empty line" aria-label="Scan a serial" autocomplete="off" enterkeyhint="done"></div>
@@ -2771,7 +2772,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v167)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v168)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3641,6 +3642,52 @@ $("#snSave").addEventListener("click",async()=>{ const ins=[...document.querySel
   $("#snSave").disabled=false;
   if(err){ toast(`Saved ${ok}; then: ${errMsg(err)}`); } else { toast(`${ok} serial number${ok===1?"":"s"} saved`); $("#snDlg").close(); }
   loadAll(); });
+/* Serial numbers from photos: pick pictures of the box labels, every barcode in them is read (no typing, no live camera).
+   Chrome on Android reads them itself; elsewhere the ZXing scanner is used on the whole picture and on overlapping strips,
+   because a label carries several barcodes stacked under each other. */
+async function photoCodes(file){
+  let bmp; try{ bmp=await createImageBitmap(file,{imageOrientation:"from-image"}); }catch(e){ try{ bmp=await createImageBitmap(file); }catch(e2){ return []; } }
+  const found=new Set();
+  if("BarcodeDetector" in window){ try{ const det=new BarcodeDetector(); (await det.detect(bmp)).forEach(x=>x.rawValue&&found.add(String(x.rawValue).trim())); }catch(e){} }
+  if(!found.size){
+    try{ await loadZX(); }catch(e){ return []; }
+    const reader=new ZXingBrowser.BrowserMultiFormatReader();
+    const W=bmp.width, H=bmp.height, cv=document.createElement("canvas"), cx=cv.getContext("2d",{willReadFrequently:true});
+    const tryRegion=(x,y,w,h,rot)=>{ const k=Math.min(1, 1800/Math.max(w,h)), cw=Math.round(w*k), ch=Math.round(h*k);
+      if(rot){ cv.width=ch; cv.height=cw; cx.save(); cx.translate(ch,0); cx.rotate(Math.PI/2); cx.drawImage(bmp,x,y,w,h,0,0,cw,ch); cx.restore(); }
+      else { cv.width=cw; cv.height=ch; cx.drawImage(bmp,x,y,w,h,0,0,cw,ch); }
+      try{ const r=reader.decodeFromCanvas(cv); if(r&&r.getText()) found.add(String(r.getText()).trim()); }catch(e){} };
+    const pass=rot=>{ tryRegion(0,0,W,H,rot);
+      for(const n of [2,3,5,8]){ const bh=H/n; for(let i=0;i<2*n-1;i++) tryRegion(0,Math.round(i*bh/2),W,Math.round(bh),rot); }      // strips across, half overlapping
+      for(const n of [2,3,5]){ const bw=W/n; for(let i=0;i<2*n-1;i++) tryRegion(Math.round(i*bw/2),0,Math.round(bw),H,rot); } };  // strips down
+    pass(false); if(!found.size) pass(true);                                                                                            // label photographed sideways
+  }
+  try{ bmp.close&&bmp.close(); }catch(e){}
+  return [...found];
+}
+// which of the codes on a label is the serial: never a known box barcode or a plain product barcode (EAN/UPC);
+// when the product already has serials in the app, the ones shaped like those (same length) win
+function pickSerials(codes, product){
+  const c=codes.filter(x=>x.length>=8 && !(barcodes&&barcodes[x]) && !looksLikeBox(x));
+  const lens={}; units.filter(u=>u.sn && (!product || grpName(u.product)===grpName(product))).forEach(u=>{ const n=String(u.sn).trim().length; lens[n]=(lens[n]||0)+1; });
+  const best=Object.entries(lens).sort((a,b)=>b[1]-a[1])[0];
+  if(best){ const same=c.filter(x=>x.length===+best[0]); if(same.length) return same; }
+  return c;
+}
+async function photosInto(files, mode){
+  files=[...files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|heic|webp)$/i.test(f.name)); if(!files.length) return;
+  toast(`Reading ${files.length} photo${files.length>1?"s":""}…`);
+  let got=0, blank=0; const product = mode==="sn" ? (snUnits[0]||{}).product : $("#a-product").value.trim();
+  for(const f of files){ const codes=await photoCodes(f);
+    if(mode==="add"){ codes.filter(x=>barcodes&&barcodes[x]).slice(0,1).forEach(x=>{ if(!$("#a-product").value.trim()) setProduct(barcodes[x],x); }); }
+    const sns=pickSerials(codes, mode==="sn"?product:$("#a-product").value.trim());
+    if(!sns.length){ blank++; continue; }
+    for(const s of sns){ if(mode==="sn") snPut(s); else if($("#a-product").value.trim()) addSerial(s); else { blank++; continue; } got++; } }
+  toast(got ? `${got} serial${got>1?"s":""} read from ${files.length} photo${files.length>1?"s":""}${blank?` · ${blank} photo${blank>1?"s":""} had no readable serial barcode`:""}. Check them before saving.`
+            : mode==="add" && !$("#a-product").value.trim() ? "Pick the product first, then add the photos" : "No serial barcode could be read. Take the photo closer, straight on and in good light.");
+}
+["snPhotos","addPhotos"].forEach(id=>{ const inp=document.getElementById(id); if(!inp) return;
+  inp.addEventListener("change",async()=>{ const fs=inp.files; try{ await photosInto(fs, id==="snPhotos"?"sn":"add"); }finally{ inp.value=""; } }); });
 /* box check before shipping: scan every box going on a PO; each must be the product the PO is for */
 let boxPO=null, boxScans=[];
 const grpName=n=>{ const p=products.find(x=>x.product===n||x.takealot_title===n); return (p&&p.product&&p.product!==IGNORE)?p.product:n; };
