@@ -1331,6 +1331,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
   <div class="dlg-head"><h2 id="snTitle">Add serial numbers</h2><div class="spacer"></div><button class="btn" id="snCam" type="button">📷 Camera</button><label class="btn" for="snPhotos" style="cursor:pointer">🖼 From photos</label><input id="snPhotos" type="file" accept="image/*" multiple hidden><button class="btn primary" id="snSave" type="button">Save</button><button class="btn" id="snClose" type="button">Close</button></div>
   <div class="dlg-body">
     <p class="note" id="snInfo" style="margin:0"></p>
+    <p class="note" id="ocrSetup" style="margin:0"></p>
     <div class="scanbar"><input id="snScan" placeholder="Scan each serial / IMEI: it goes into the next empty line" aria-label="Scan a serial" autocomplete="off" enterkeyhint="done"></div>
     <div class="tscroll"><table id="snTable"></table></div>
   </div>
@@ -2772,7 +2773,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v170)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v171)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3423,7 +3424,7 @@ const LOG_AREA={units:"Stock unit",expenses:"Expense",supplier_ledger:"Supplier 
 const LOG_FIELDS={...FIELD_NAMES, amount:"Amount",description:"Description",category:"Type",date:"Date",enabled:"Switched on",floor_price:"Floor",ceiling_price:"Ceiling",floor_mode:"Floor type",min_profit:"Minimum profit",
   min_profit_pct:"Minimum profit %",step:"Step",check_minutes:"Check every (min)",raise_when_winning:"Raise when winning",raise_every_minutes:"Raise every (min)",floor_action:"At the floor",mode:"Mode",
   leadtime_fixed:"Lead-time stock",takealot_title:"Listing",qty:"Quantity",value:"Value",reason:"Reason",note:"Note",kind:"Kind",user_ignored:"Ignored",unit_id:"Unit",match_status:"Matching",claim_status:"Claim",claim_ref:"Claim reference",sn:"Serial",supplier:"Supplier"};
-const LOG_SET={pf_updates:"Hourly price updates",watchlist:"Price watch list",comp_count:"Competitor stock count",leadtime_due:"Lead-time deadlines",healthcheck:"Server health check",claims:"Takealot claims",coming_back:"Coming back to me",pudo:"Pudo settings"};
+const LOG_SET={pf_updates:"Hourly price updates",watchlist:"Price watch list",comp_count:"Competitor stock count",leadtime_due:"Lead-time deadlines",healthcheck:"Server health check",claims:"Takealot claims",coming_back:"Coming back to me",pudo:"Pudo settings",pudo_ocr:"Photo text-reading key"};
 let logRows=[], logDone=false, logBusy=false;
 function logWhat(x){ const c=x.changes||{}, whole=x.action!=="update", g=k=>whole?c[k]:undefined;
   if(x.tbl==="units"){ const u=units.find(u=>String(u.id)===String(x.row_id))||{}; return [g("product")||u.product, g("sn")||u.sn].filter(Boolean).join(" · ")||"Unit "+String(x.row_id||"").slice(0,6); }
@@ -3622,7 +3623,7 @@ function openSerials(key){ snUnits=units.filter(u=>snNeeded(u) && snKey(u)===key
   const u=snUnits[0]; $("#snTitle").textContent=`Add serial numbers · ${snUnits.length} × ${u.product}`;
   $("#snInfo").textContent=`${u.location==="INBOUND"?(u.po?`Saving a serial books that unit in (it has arrived) on PO ${u.po}. `:"Saving a serial books that unit in at HOME (it has arrived). "):""}${u.supplier||""}${u.invoice_no?` · invoice ${u.invoice_no}`:""}${u.received?` · received ${fd(u.received)}`:""}. Scan each unit's serial / IMEI (or type it). Blank lines are left for later.`;
   $("#snTable").innerHTML=`<tbody>${snUnits.map((x,i)=>`<tr><td class="num muted">${i+1}</td><td><input class="sn-in" data-sid="${esc(x.id)}" placeholder="Serial / IMEI" style="width:100%;font-family:var(--mono)"></td><td class="nw">${esc(x.location)}</td></tr>`).join("")}</tbody>`;
-  $("#snScan").value=""; $("#snDlg").showModal(); setTimeout(()=>$("#snScan").focus(),50); }
+  ocrSetupShow(); $("#snScan").value=""; $("#snDlg").showModal(); setTimeout(()=>$("#snScan").focus(),50); }
 function snPut(code){ code=String(code||"").trim(); if(!code) return; const ins=[...document.querySelectorAll(".sn-in")];
   if(ins.some(i=>i.value.trim()===code) || units.some(u=>String(u.sn||"").trim()===code)){ toast(`${code} is already used`); try{navigator.vibrate&&navigator.vibrate([200,100,200]);}catch(e){} return; }
   const e=ins.find(i=>!i.value.trim()); if(!e){ toast("Every line has a serial: tap Save"); return; }
@@ -3687,19 +3688,67 @@ function pickSerials(codes, product){
   const sh=snShape(product); if(sh && (sh.len||sh.pre)) return c.filter(x=>snFits(x,sh));
   return c;
 }
+/* Reading the printed serial off a photo (WhatsApp photos are too small for their barcodes to be read): the picture goes
+   to OCR.space, a free text-reading service, with the key saved in the app (app_state "pudo_ocr": the change log hides the contents of every "pudo…" setting, so the key never shows there). What comes back is only
+   accepted if it is shaped like this product's serials. */
+const ocrKey=()=>((appState.pudo_ocr||{}).api_key||"").trim();
+const OCR_LOOK={S:"S5$",0:"0OQD",1:"1IL|!",5:"5S",8:"8B",2:"2Z",O:"O0Q",I:"I1L",B:"B8",Z:"Z2"};
+const ocrClass=ch=>{ const s=OCR_LOOK[ch]||ch; return "["+s.replace(/[\]\\^$|-]/g,"\\$&")+"]"; };
+// how many characters at the end of this product's serials are always digits (so an O there is a 0, an S a 5 …)
+function snDigitTail(product){ const L=units.filter(u=>u.sn && grpName(u.product)===grpName(product)).map(u=>String(u.sn).trim()); if(L.length<3) return 0;
+  return Math.min(...L.map(x=>(x.match(/\d+$/)||[""])[0].length)); }
+function serialsFromText(text, product){
+  const sh=snShape(product), T=String(text||"").toUpperCase().replace(/[ \t]/g,""), out=[];
+  if(sh && sh.pre && sh.len){ const tail=snDigitTail(product);
+    const re=new RegExp(sh.pre.split("").map(ocrClass).join("")+"[-–—_.]?([A-Z0-9]{"+(sh.len-sh.pre.length)+"})(?![A-Z0-9])","g"); let m;
+    while((m=re.exec(T))){ let body=m[1]; if(tail>0){ const k=Math.min(tail,body.length);
+        body=body.slice(0,-k)+body.slice(-k).replace(/[OQD]/g,"0").replace(/[IL]/g,"1").replace(/S/g,"5").replace(/Z/g,"2").replace(/B/g,"8").replace(/G/g,"6"); }
+      out.push(sh.pre+body); } }
+  else { (T.match(/(?<![0-9])[0-9]{15}(?![0-9])/g)||[]).forEach(x=>out.push(x)); }                 // no pattern known: phone IMEIs only
+  return [...new Set(out)];
+}
+async function ocrPhoto(file){
+  const fd=new FormData(); fd.append("apikey",ocrKey()); fd.append("file",file,file.name||"label.jpg"); fd.append("OCREngine","2"); fd.append("scale","true");
+  fd.append("detectOrientation","true"); fd.append("isOverlayRequired","false");
+  const r=await fetch("https://api.ocr.space/parse/image",{method:"POST",body:fd}); const j=await r.json();
+  if(j.IsErroredOnProcessing) throw new Error(String((j.ErrorMessage&&[].concat(j.ErrorMessage)[0])||j.ErrorDetails||"the reading service refused the photo"));
+  return (j.ParsedResults||[]).map(x=>x.ParsedText||"").join("\n");
+}
+// a photo over 1 MB is shrunk first (the free reading service takes at most 1 MB)
+async function ocrFit(file){ if(file.size<=950000) return file;
+  const bmp=await createImageBitmap(file,{imageOrientation:"from-image"}); let k=Math.min(1,2200/Math.max(bmp.width,bmp.height)), blob=null;
+  for(let i=0;i<5;i++){ const cv=document.createElement("canvas"); cv.width=Math.round(bmp.width*k); cv.height=Math.round(bmp.height*k); cv.getContext("2d").drawImage(bmp,0,0,cv.width,cv.height);
+    blob=await new Promise(r=>cv.toBlob(r,"image/jpeg",0.85)); if(blob && blob.size<=950000) break; k*=0.8; }
+  return new File([blob],"label.jpg",{type:"image/jpeg"}); }
+function ocrSetupShow(){ const box=$("#ocrSetup"); if(!box) return; const has=!!ocrKey();
+  box.innerHTML = has ? `<span class="muted">Photos: the printed serial is read by OCR.space.</span> <button class="btn small" type="button" id="ocrChange">Change key</button>`
+    : `<b>To read WhatsApp photos</b>, paste your free OCR.space key (ocr.space → Free OCR API key, it comes by e-mail): <span class="inline" style="margin-top:6px"><input id="ocrKeyIn" type="password" placeholder="OCR.space API key" autocomplete="off" style="flex:1 1 220px"><button class="btn primary small" type="button" id="ocrSave">Save key</button></span>`; }
+document.addEventListener("click",async e=>{
+  if(e.target.id==="ocrChange"){ appState.pudo_ocr={}; ocrSetupShow(); return; }
+  if(e.target.id==="ocrSave"){ const v=($("#ocrKeyIn").value||"").trim(); if(v.length<8){ toast("Paste the key first"); return; }
+    const {error}=await sb.from("app_state").upsert({key:"pudo_ocr", value:{api_key:v, set_by:me?.email||null}, updated_at:new Date().toISOString()},{onConflict:"key"});
+    if(error){ toast("Couldn't save the key: "+error.message); return; } appState.pudo_ocr={api_key:v}; ocrSetupShow(); toast("Key saved: “From photos” now reads the printed serial"); } });
 async function photosInto(files, mode){
   files=[...files].filter(f=>/^image\//.test(f.type)||/\.(jpe?g|png|heic|webp)$/i.test(f.name)); if(!files.length) return;
   toast(`Reading ${files.length} photo${files.length>1?"s":""}…`);
   let got=0, blank=0; const product = mode==="sn" ? (snUnits[0]||{}).product : $("#a-product").value.trim();
-  const shape=snShape(product); let done=0;
+  const shape=snShape(product); let done=0, ocrErr="";
   for(const f of files){ done++; if(files.length>1) toast(`Reading photo ${done} of ${files.length}…`);
-    const codes=await photoCodes(f, shape);
-    if(mode==="add"){ codes.filter(x=>barcodes&&barcodes[x]).slice(0,1).forEach(x=>{ if(!$("#a-product").value.trim()) setProduct(barcodes[x],x); }); }
-    const sns=pickSerials(codes, mode==="sn"?product:$("#a-product").value.trim());
+    const prod=mode==="sn"?product:$("#a-product").value.trim(); let sns=[];
+    // a small picture (WhatsApp shrinks them) has no readable barcode: with a key, read the printed text straight away
+    let small=false; try{ const b=await createImageBitmap(f); small=b.width*b.height<2.2e6; b.close&&b.close(); }catch(e){}
+    if(!(small && ocrKey())){ const codes=await photoCodes(f, shape);
+      if(mode==="add"){ codes.filter(x=>barcodes&&barcodes[x]).slice(0,1).forEach(x=>{ if(!$("#a-product").value.trim()) setProduct(barcodes[x],x); }); }
+      sns=pickSerials(codes, prod); }
+    if(!sns.length && ocrKey()){ try{ sns=serialsFromText(await ocrPhoto(await ocrFit(f)), prod).slice(0,1); }catch(e){ ocrErr=e.message||String(e); } }
     if(!sns.length){ blank++; continue; }
     for(const s of sns){ if(mode==="sn") snPut(s); else if($("#a-product").value.trim()) addSerial(s); else { blank++; continue; } got++; } }
   toast(got ? `${got} serial${got>1?"s":""} read from ${files.length} photo${files.length>1?"s":""}${blank?` · ${blank} photo${blank>1?"s":""} had no readable serial barcode`:""}. Check them before saving.`
-            : mode==="add" && !$("#a-product").value.trim() ? "Pick the product first, then add the photos" : "No serial barcode could be read. Take the photo closer, straight on and in good light.");
+            : mode==="add" && !$("#a-product").value.trim() ? "Pick the product first, then add the photos"
+            : ocrErr ? "The text reader didn't work: "+ocrErr
+            : !ocrKey() ? "No serial barcode could be read (WhatsApp photos are too small for that). Add the free OCR.space key in “Add serial numbers” to read the printed number instead."
+            : "No serial could be read from these photos. Take them closer, straight on and in good light.");
+  if(got && ocrErr) toast("Some photos failed: "+ocrErr);
 }
 ["snPhotos","addPhotos"].forEach(id=>{ const inp=document.getElementById(id); if(!inp) return;
   inp.addEventListener("change",async()=>{ const fs=inp.files; try{ await photosInto(fs, id==="snPhotos"?"sn":"add"); }finally{ inp.value=""; } }); });
