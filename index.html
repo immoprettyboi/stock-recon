@@ -2772,7 +2772,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v169)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v170)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3667,12 +3667,15 @@ async function photoCodes(file, shape){
       try{ const r=reader.decodeFromCanvas(cv); if(r&&r.getText()) found.add(String(r.getText()).trim()); }catch(e){} };
     // the whole picture, then strips, then a grid of overlapping tiles at the photo's own sharpness (a serial barcode is
     // often a small part of a big phone photo: shrinking the whole picture blurs its bars together)
-    const pass=(rot,boost)=>{ tryRegion(0,0,W,H,rot,boost); if(hit()) return;
-      for(const n of [2,3,5,8]){ const bh=H/n; for(let i=0;i<2*n-1;i++){ tryRegion(0,i*bh/2,W,bh,rot,boost); } if(hit()) return; }
-      for(const n of [2,3,5]){ const bw=W/n; for(let i=0;i<2*n-1;i++){ tryRegion(i*bw/2,0,bw,H,rot,boost); } if(hit()) return; }
-      for(const [nx,ny] of [[2,4],[3,6],[4,8]]){ const tw=W/nx, th=H/ny;
-        for(let a=0;a<2*nx-1;a++) for(let b=0;b<2*ny-1;b++){ tryRegion(a*tw/2,b*th/2,tw,th,rot,boost); } if(hit()) return; } };
-    for(const [rot,boost] of [[false,false],[true,false],[false,true],[true,true]]){ pass(rot,boost); if(hit()) break; await new Promise(r=>setTimeout(r,0)); }
+    // at most ~8 seconds a photo, and the page stays alive while it works
+    const until=Date.now()+8000, over=()=>hit()||Date.now()>until, breathe=()=>new Promise(r=>setTimeout(r,0));
+    const pass=async(rot,boost,deep)=>{ tryRegion(0,0,W,H,rot,boost); if(over()) return;
+      for(const n of [2,3,5]){ const bh=H/n; for(let i=0;i<2*n-1;i++){ tryRegion(0,i*bh/2,W,bh,rot,boost); if(over()) return; } await breathe(); }
+      if(!deep) return;
+      for(const [nx,ny] of [[2,4],[3,6]]){ const tw=W/nx, th=H/ny;
+        for(let a=0;a<2*nx-1;a++){ for(let b=0;b<2*ny-1;b++){ tryRegion(a*tw/2,b*th/2,tw,th,rot,boost); if(over()) return; } await breathe(); } } };
+    // quick looks first (straight, sideways), then the slow fine-grained ones only if the serial still isn't found
+    for(const [rot,boost,deep] of [[false,false,false],[true,false,false],[false,false,true],[false,true,true],[true,false,true]]){ await pass(rot,boost,deep); if(over()) break; }
   }
   try{ bmp.close&&bmp.close(); }catch(e){}
   return [...found];
