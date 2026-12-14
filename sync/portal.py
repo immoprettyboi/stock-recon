@@ -4009,7 +4009,7 @@ def apply_leadtime_requests(ctx, cfg, auth, offers, log, sales=None):
                 mw = 51981                            # your own warehouse on Takealot
             before = o.get("total_merchant_stock") or 0
             body = {"leadtime_stock": [{"merchant_warehouse_id": mw, "quantity": qty}]}
-            if qty > 0 and int(((o.get("leadtime_days") or {}).get("minimum")) or 0) < 1:
+            if int(((o.get("leadtime_days") or {}).get("minimum")) or 0) < 1:      # also for 0: Takealot refuses any change while days are "None"
                 # a new listing with no lead-time days: set them with the stock (same as your other listings, else 4 working days)
                 try:
                     ds0 = [int(((x.get("leadtime_days") or {}).get("minimum")) or 0) for x in by_sku.values() if (x.get("total_merchant_stock") or 0) > 0]
@@ -4027,7 +4027,7 @@ def apply_leadtime_requests(ctx, cfg, auth, offers, log, sales=None):
                 errs = (r.json() or {}).get("validation_errors")
             except Exception:
                 pass
-            if errs and "leadtime days" in str(errs).lower() and qty > 0:
+            if errs and "leadtime days" in str(errs).lower():
                 # a new listing with no lead-time days: Takealot won't take lead-time stock until they're set.
                 # Set them (same as your other listings: 4 working days unless another listing says otherwise), then try again.
                 days = 4
