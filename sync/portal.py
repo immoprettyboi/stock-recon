@@ -2454,6 +2454,10 @@ def fetch_all(cfg, headless, profile_dir: Path, downloads: Path, log):
             except Exception as e:
                 log("Send-in advice failed: " + repr(e)[:200])
             try:
+                leadtime_filled_from_dc(cfg, log)
+            except Exception as e:
+                log("Lead-time-filled-from-stock check failed: " + repr(e)[:200])
+            try:
                 inter_dc_fix(cfg, log)
             except Exception as e:
                 log("Inter DC check failed: " + repr(e)[:200])
@@ -3012,6 +3016,72 @@ def leadtime_cancel_watch(cfg, log, rows=None):
     if now_open != (seen.get("lt_open") or {}):
         seen["lt_open"] = now_open
         _seen_save(seen)
+
+
+def leadtime_filled_from_dc(cfg, log):
+    """A lead-time order is waiting for the unit you send in. If meanwhile a unit of yours turns up in that warehouse's
+    stock (a customer return made sellable), Takealot ships THAT one to the customer. The order then shows Shipped /
+    Delivered with no PO, the unit set aside at HOME never leaves, and the warehouse unit is gone. Move the sale onto
+    the warehouse unit and put the HOME unit back In stock."""
+    import stockrecon_sync as S
+    db = S.DB(cfg["url"], cfg["key"])
+    DCS = ("JHB", "CPT", "DBN")
+    since = (datetime.utcnow() - timedelta(days=21)).strftime("%Y-%m-%d")
+    sales = db.select("takealot_sales", f"select=order_id,sku,qty,fulfilment_dc,sale_status,po&order_date=gte.{since}")
+    sales = [x for x in sales if re.match(r"shipped to customer|delivered", str(x.get("sale_status") or ""), re.I)
+             and not (x.get("po") or "") and int(x.get("qty") or 1) == 1 and x.get("fulfilment_dc") in DCS]
+    if not sales:
+        return
+    prods = db.select("products", "select=sku,product,takealot_title,takealot_stock")
+    units = db.select("units", "select=id,product,sku,location,status,order_id,received,sold_date,gross,fees,comment,match_method,po,condition,courier_shipment_id")
+    name_g, sku_g = {}, {}
+    for p in prods:
+        g = p.get("product") or p.get("takealot_title")
+        sku_g[str(p.get("sku"))] = g
+        for n in (p.get("product"), p.get("takealot_title")):
+            if n:
+                name_g[n] = g
+    grp = lambda u: name_g.get(u.get("product"), u.get("product"))
+    for x in sales:
+        linked = [u for u in units if str(u.get("order_id") or "") == str(x["order_id"])]
+        if len(linked) != 1:
+            continue
+        u = linked[0]
+        # only a unit that was set aside at home for a lead-time order and was never put on a shipment
+        if u.get("match_method") != "leadtime-home" or (u.get("po") or "") or u.get("courier_shipment_id"):
+            continue
+        dc = x["fulfilment_dc"]
+        g = sku_g.get(str(x.get("sku"))) or grp(u)
+        cand = sorted([v for v in units if v.get("status") == "in_stock" and v.get("location") == dc and not (v.get("order_id") or "")
+                       and (v.get("condition") or "new") == "new" and grp(v) == g], key=lambda v: (v.get("received") or "9999", v["id"]))
+        if not cand:
+            continue
+        tal = 0
+        for p in prods:
+            if (p.get("product") or p.get("takealot_title")) == g and p.get("takealot_stock"):
+                w = p["takealot_stock"].get(dc) or {}
+                tal += int(w.get("qty") or 0)
+        if len(cand) <= tal:
+            continue                                   # Takealot still holds as many as the app says: not this case
+        v = cand[0]
+        db.patch("units", f"id=eq.{v['id']}", {"order_id": u["order_id"], "sold_date": u.get("sold_date"), "gross": u.get("gross"), "fees": u.get("fees"),
+                                               "status": u.get("status"), "sku": u.get("sku") or v.get("sku"), "match_method": "dc-stock",
+                                               "comment": (f"Takealot filled lead-time order {u['order_id']} from this unit in its {dc} stock. " + (v.get("comment") or "")).strip()[:600]})
+        db.patch("units", f"id=eq.{u['id']}", {"order_id": "", "sold_date": None, "gross": None, "fees": None, "status": "in_stock", "location": "HOME",
+                                               "match_method": None, "comment": f"Lead-time order {u['order_id']} was filled by Takealot from its {dc} stock, so this unit never left home."})
+        try:
+            db.patch("takealot_sales", f"order_id=eq.{u['order_id']}", {"unit_id": v["id"]})
+        except Exception:
+            pass
+        oid = u["order_id"]
+        v.update(order_id=oid, status=u.get("status")); u.update(order_id="", status="in_stock", location="HOME")
+        log(f"Lead-time order {oid}: Takealot shipped it from its own {dc} stock. Sale moved to that unit; the unit set aside at HOME is back In stock.")
+        try:
+            notify(cfg, "ℹ️ Lead-time order filled from Takealot's stock: don't send a unit",
+                   f"{g} · order {oid}. Takealot used a unit already in its {dc} stock (a return), so the one you set aside stays at home and is back on sale.",
+                   url="./?view=overview", topic="price", log=log, tag="ltdc-" + str(oid))
+        except Exception:
+            pass
 
 
 def soldout_check(cfg, offers, log):
