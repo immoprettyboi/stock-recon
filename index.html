@@ -2630,12 +2630,19 @@ function renderBack(){
     const days=since?Math.max(0,Math.round((new Date(today())-new Date(since))/864e5)):null;
     const c=String(u.comment||""), why=/kept it/i.test(c)?"Rejected: Takealot kept it":/rejected/i.test(c)?"Rejected by Takealot":/removal/i.test(c)||u.order_id?"Removal order":"Coming back";
     return {u,sh,days,why}; }).sort((a,b)=>(b.days||0)-(a.days||0));
-  $("#backTable").innerHTML=`<thead><tr><th>Product</th><th>From</th><th>Why</th><th>Courier</th><th class="num">Waiting</th></tr></thead><tbody>${rows.map(({u,sh,days,why})=>`<tr class="click" data-id="${esc(u.id)}" style="cursor:pointer">
+  $("#backTable").innerHTML=`<thead><tr><th>Product</th><th>From</th><th>Why</th><th>Courier</th><th class="num">Waiting</th><th></th></tr></thead><tbody>${rows.map(({u,sh,days,why})=>`<tr class="click" data-id="${esc(u.id)}" style="cursor:pointer">
     <td>${esc(u.product)}${u.sn?`<div class="tal-st mono-s">${esc(u.sn)}</div>`:""}</td><td>${esc(u.location||"")}</td><td>${esc(why)}</td>
     <td>${sh?`<span class="mono">${esc(sh.waybill)}</span> <span class="pill ${shipPill(sh.status)}">${esc(shipLabel(sh.status))}</span>`:`<span class="neg">No collection booked yet</span>`}</td>
-    <td class="num ${!sh&&days>=5?"neg":""}">${days==null?"–":days+" day"+(days===1?"":"s")}</td></tr>`).join("")}</tbody>`;
+    <td class="num ${!sh&&days>=5?"neg":""}">${days==null?"–":days+" day"+(days===1?"":"s")}</td>
+    <td>${u.location!=="HOME"?`<button class="btn small" type="button" data-here="${esc(u.id)}" title="The unit is physically back with you">It's here</button>`:""}</td></tr>`).join("")}</tbody>`;
 }
-$("#backTable").addEventListener("click",e=>{ const r=e.target.closest("tr[data-id]"); if(r) openEdit(r.dataset.id); });
+$("#backTable").addEventListener("click",async e=>{
+  const h=e.target.closest("[data-here]");
+  if(h){ e.stopPropagation(); const u=units.find(x=>x.id===h.dataset.here); if(!u) return;
+    if(!confirm(`Is this unit physically back with you?\n\n${u.product}\n${u.sn||"no serial"}\n\nIt will be marked as arrived at HOME${u.order_id?"":" and held until you approve it for sale"}.`)) return;
+    h.disabled=true; const {error}=await sb.from("units").update({location:"HOME", flag:true, po:"", arrived_at:today(), comment:(`Arrived back ${today()} (confirmed by ${(me?.email||"").split("@")[0]}). `+(u.comment||"")).trim()}).eq("id",u.id);
+    if(error){ toast("Couldn't save: "+error.message); h.disabled=false; return; } toast("Marked as arrived at HOME"); loadAll(); return; }
+  const r=e.target.closest("tr[data-id]"); if(r) openEdit(r.dataset.id); });
 $("#shipAll").addEventListener("change",renderShips);
 $("#shipQ").addEventListener("input",()=>{ clearTimeout(renderShips._t); renderShips._t=setTimeout(renderShips,150); });
 for(const id of ["#shipFrom","#shipTo"]) $(id).addEventListener("click",e=>{ const dd=e.target.closest("[data-dropped]"); if(dd){ markDropped(dd); return; }
@@ -2773,7 +2780,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v171)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v172)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
