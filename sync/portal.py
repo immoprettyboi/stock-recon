@@ -447,10 +447,18 @@ def receive_returns(cfg, rows, log):
     Removal-order units (customer returns, often defective) are marked as arrived at HOME for you to check first."""
     import stockrecon_sync as S
     delivered = {r["id"]: r for r in rows if r["direction"] == "from_takealot" and r["status"] == "delivered"}
-    if not delivered:
+    # a shipment Takealot rejected can also come home on its OWN waybill (no "-R" booking): the units waiting on it are
+    # tied to that waybill, and when it then shows Delivered it was delivered back to you, not to Takealot
+    back_same = [r for r in rows if r["direction"] == "to_takealot" and r["status"] == "delivered"]
+    if not delivered and not back_same:
         return
     db = S.DB(cfg["url"], cfg["key"])
     units = db.select("units", "select=id,product,status,location,order_id,po,comment,courier_shipment_id,flag,updated_at&status=eq.return_me")
+    for r in back_same:
+        if any(u.get("courier_shipment_id") == r["id"] for u in units):
+            delivered[r["id"]] = r
+    if not delivered:
+        return
     live_from = {}
     for r in rows:
         if r["direction"] == "from_takealot" and r["status"] not in ("cancelled",) and not str(r.get("waybill") or "").upper().endswith("-R") \
@@ -4370,7 +4378,7 @@ def handle_rejected(cfg, rows, log):
         return
     db = S.DB(cfg["url"], cfg["key"])
     units = db.select("units", "select=id,product,sku,location,po,order_id,sold_date,gross,fees,status,match_method,"
-                               "comment,received,created_at,courier_shipment_id")
+                               "comment,received,created_at,courier_shipment_id,condition")
     groups = {p["sku"]: p["product"] for p in db.select("products", "select=sku,product") if p.get("product")}
     grp = lambda u: groups.get(u.get("sku") or "") or u.get("product")
     now = datetime.utcnow().isoformat() + "Z"
@@ -4415,6 +4423,7 @@ def handle_rejected(cfg, rows, log):
                 leadtime = u.get("match_method") == "leadtime-home" or "Lead-time order" in (u.get("comment") or "")
                 where = "HOME" if leadtime else x["takealot_dc"]
                 pool = sorted([v for v in units if v["status"] == "in_stock" and not v.get("order_id") and v.get("po") != po
+                               and (v.get("condition") or "new") == "new"            # never a used or faulty unit
                                and v.get("location") == where and grp(v) == grp(u)],
                               key=lambda v: (str(v.get("received") or ""), str(v.get("created_at") or "")))
                 if not pool:
