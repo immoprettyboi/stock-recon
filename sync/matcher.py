@@ -261,6 +261,17 @@ def match(sales: list[dict], units: list[dict], sku_map: dict[str, str], since: 
                     src = max(count, key=count.get)
                     cand = [u for u in others if u["location"] == src]
                     method = "inter-dc"
+            if not cand and "lead time" not in s["sale_status"].lower() and "confirmed shipment" not in s["sale_status"].lower():
+                # Takealot is already handling this order from stock in its warehouse, and the only unit of yours
+                # there is one a customer sent back ("pending sellable"): Takealot filled the order with that unit.
+                back = [u for u in units if u.get("status") == "return_takealot" and u not in picked
+                        and (u.get("condition") or "new") == "new" and group(u["product"]) == product
+                        and u.get("location") == s["fulfilment_dc"]
+                        and "pending sellable" in (u.get("comment") or "")
+                        and (not u.get("return_date") or not s["sold_date"] or u["return_date"] <= s["sold_date"])]
+                if back:
+                    cand = back
+                    method = "returned-stock"
             if not cand:
                 break
             cand.sort(key=lambda u: (u.get("received") or "9999", u.get("id")))
@@ -284,8 +295,14 @@ def match(sales: list[dict], units: list[dict], sku_map: dict[str, str], since: 
                 fields["comment"] = (f"Inter DC transfer: Takealot moved it from {u.get('location')} to {s['fulfilment_dc']} for order {s['order_id']}. "
                                      + (u.get("comment") or "")).strip()
                 fields["location"] = s["fulfilment_dc"]
+            if method == "returned-stock":
+                fields["return_date"] = None
+                fields["flag"] = False
+                fields["comment"] = (f"Takealot filled order {s['order_id']} with this unit after a customer sent it back "
+                                     f"(order {u.get('order_id')}, returned {u.get('return_date') or ''}). "
+                                     + re.sub(r"^Customer return \(order [^)]*\), [^:]*: pending sellable stock at Takealot \w+\.\s*", "", u.get("comment") or "")).strip()
             if method == "leadtime-home":
-                if u.get("po"):                          # an old PO (e.g. a shipment Takealot sent back) no longer applies
+                if u.get("po"):                       # an old PO (e.g. a shipment Takealot sent back) no longer applies
                     fields["po"] = ""
                 fields["comment"] = (f"Lead-time order for {s['fulfilment_dc']}: send this unit in. "
                                      + (u.get("comment") or "")).strip()
