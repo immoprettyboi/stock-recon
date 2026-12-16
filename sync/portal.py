@@ -450,10 +450,39 @@ def receive_returns(cfg, rows, log):
     # (A rejected shipment can also come home on its own waybill, with no "-R" booking. Courier Guy shows "Delivered"
     #  both for that and for a second delivery to Takealot, so that case is never booked in automatically: you tap
     #  "It's here" on the unit under "Coming back to me".)
-    if not delivered:
+    # A rejected shipment that comes home on its own waybill (no "-R" booking). Courier Guy shows "Delivered" both for that
+    # and for a second delivery to Takealot. Only when the parcel was re-addressed away from Takealot is it certain that it
+    # came to you: then it is booked in (held for approval). Otherwise you are asked, once, to tap "It's here".
+    own = {r["id"]: r for r in rows if r["direction"] == "to_takealot" and r["status"] == "delivered"}
+    if not delivered and not own:
         return
     db = S.DB(cfg["url"], cfg["key"])
     units = db.select("units", "select=id,product,status,location,order_id,po,comment,courier_shipment_id,flag,updated_at&status=eq.return_me")
+    asked = None
+    for sid, x in own.items():
+        mine = [u for u in units if u.get("courier_shipment_id") == sid and u.get("location") != "HOME"]
+        if not mine:
+            continue
+        if (x.get("raw") or {}).get("redirected_home"):
+            delivered[sid] = x
+            continue
+        if asked is None:
+            try:
+                asked = (db.select("app_state", "select=value&key=eq.own_waybill_asked") or [{}])[0].get("value") or {}
+            except Exception:
+                asked = {}
+        if sid in asked:
+            continue
+        asked[sid] = datetime.utcnow().isoformat() + "Z"
+        try:
+            db.insert("app_state", [{"key": "own_waybill_asked", "value": asked}], upsert_on="key")
+            notify(cfg, f"📦 {x['waybill']} shows Delivered: did it come to you?",
+                   f"{mine[0]['product']} was rejected by Takealot. If the parcel is back with you, tap \"It's here\" under Coming back to me.",
+                   url="./?view=ships", topic="price", log=log, tag="own-" + sid)
+        except Exception as e:
+            log("Own-waybill question couldn't be sent: " + repr(e)[:120])
+    if not delivered:
+        return
     live_from = {}
     for r in rows:
         if r["direction"] == "from_takealot" and r["status"] not in ("cancelled",) and not str(r.get("waybill") or "").upper().endswith("-R") \
@@ -4276,12 +4305,46 @@ def fetch_courier(ctx, cfg, log):
             break
         off += 100
     rows, details_saved = [], False
+    # Shipments we already track. A rejected parcel that comes home on its own waybill has its delivery address changed
+    # away from Takealot (or leaves the list): it must stay tracked, as the Takealot shipment it started as.
+    known = {}
+    try:
+        import stockrecon_sync as S
+        since60 = (date.today() - timedelta(days=60)).isoformat()
+        for k in S.DB(cfg["url"], cfg["key"]).select("courier_shipments", f"select=id,waybill,status,direction,takealot_dc,created_at&created_at=gte.{since60}"):
+            known[str(k["id"])] = k
+    except Exception as e:
+        log("Courier Guy: known shipments couldn't be read: " + repr(e)[:120])
+    in_feed = {str(sh.get("id")) for sh in shipments}
+    for kid, k in known.items():
+        if kid in in_feed or k.get("status") in ("delivered", "cancelled"):
+            continue
+        try:                                           # dropped out of the list while still on the road: ask for it by id
+            rd = ctx.request.get(f"{COURIER_API}/shipments?id={kid}&provider_id=7", headers=auth, timeout=60_000)
+            j = (rd.json() or {}) if rd.ok else {}
+            lst = j.get("shipments") if isinstance(j, dict) else None
+            one = (lst[0] if lst else None)
+            if one and str(one.get("id")) == kid:
+                shipments.append(one)
+                log(f"Courier Guy: {k.get('waybill')} was missing from the list, read on its own (now {one.get('status')}).")
+            else:
+                log(f"Courier Guy: {k.get('waybill')} is missing from the list and couldn't be read on its own.")
+        except Exception as e:
+            log(f"Courier Guy: {k.get('waybill')} couldn't be read on its own: " + repr(e)[:120])
     for sh in shipments:
         col = ((sh.get("collection_address") or {}).get("entered_address") or "")
         dlv = ((sh.get("delivery_address") or {}).get("entered_address") or "")
         dc_to, dc_from = _dc_of(dlv), _dc_of(col)
-        if not dc_to and not dc_from:
-            continue                                   # not a Takealot shipment
+        was = known.get(str(sh.get("id")))
+        redirected = False
+        if was and was.get("direction") == "to_takealot" and not dc_to:
+            redirected = True                          # was going to Takealot, now addressed elsewhere: coming home
+            dc_to, dc_from = was.get("takealot_dc") or "", ""
+        elif not dc_to and not dc_from:
+            if not was:
+                continue                               # not a Takealot shipment
+            dc_to = was.get("takealot_dc") if was.get("direction") == "to_takealot" else ""
+            dc_from = "" if dc_to else (was.get("takealot_dc") or "")
         direction = "to_takealot" if dc_to else "from_takealot"
         detail, notes = {}, []
         if sh.get("status") not in ("delivered", "cancelled"):
@@ -4333,7 +4396,7 @@ def fetch_courier(ctx, cfg, log):
             "expected_delivery_to": str(exp_to)[:10] if exp_to else None,
             "delivered_at": _first(d, "delivered_date", "time_delivered", "delivery_date") if sh.get("status") == "delivered" else None,
             "note": " | ".join(note_texts + ([sh["latest_tracking_message"]] if sh.get("latest_tracking_message") else []))[:1000],
-            "raw": {k: v for k, v in d.items() if k not in ("rates",)},
+            "raw": {k: v for k, v in d.items() if k not in ("rates",)} | ({"redirected_home": True} if redirected else {}),
             "updated_at": datetime.utcnow().isoformat() + "Z",
         })
     # one-off discovery: open one shipment's details view and record the data calls it makes
