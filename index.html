@@ -867,6 +867,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <div class="sec-head"><h2>📥 Rejected stock back with you</h2><p id="rejSub">Stock Takealot turned away at receiving. It stays off lead time until you approve it.</p></div>
       <div class="tscroll"><table id="rejTable"></table></div>
     </div>
+    <div id="hookSales"></div>
     <div class="panel" id="ltPanel" hidden>
       <div class="sec-head" style="justify-content:space-between"><div><h2>📦 Lead-time orders to ship</h2><p id="ltSub"></p></div>
         <button class="btn small" type="button" id="ltCheck">Check Takealot now</button></div>
@@ -1766,7 +1767,14 @@ $("#watchForm").addEventListener("submit",async e=>{ e.preventDefault(); const u
 function ltDue(x){ const d=((appState.leadtime_due||{}).orders||[]).find(o=>o.order===x.order_id); if(d&&d.due) return d.due;
   if(!x.order_date) return ""; let n=+((((products.find(p=>p.sku===x.sku)||{}).takealot_stock||{}).LEADTIME||{}).days)||4; if(n<1) n=4;
   const t=new Date(new Date(x.order_date).getTime()+2*3600e3); while(n>0){ t.setUTCDate(t.getUTCDate()+1); const w=t.getUTCDay(); if(w!==0&&w!==6) n--; } return t.toISOString().slice(0,10); }
+function renderHookSales(){
+  // sales Takealot announced by instant message that its own sales list doesn't show yet
+  const el=$("#hookSales"); if(!el) return;
+  const L=(((appState.hook_sales||{}).sales)||[]).filter(x=>Date.now()-new Date(x.at)<48*3600e3 && !units.some(u=>u.order_id===x.order_id) && !sales.some(s=>s.order_id===x.order_id) && !pipeline.some(s=>s.order_id===x.order_id));
+  el.innerHTML=L.map(x=>`<div class="note" style="margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--ok-soft,#e8f5ec);color:var(--ok,#1b6b3a)"><b>Just sold:</b> ${x.qty>1?x.qty+" × ":""}${esc(x.title||"")} · ${R0(x.price||0)}${x.dc?` · ${esc(x.dc)}`:""} · order ${esc(x.order_id)} · ${ago(x.at)}<div style="font-size:12px;opacity:.85">Straight from Takealot. It isn't on Takealot's sales list yet, so it will be matched to a unit when that catches up.</div></div>`).join("");
+}
 function renderLeadOrders(){
+  renderHookSales();
   const open=pipeline.filter(x=>["New Lead Time Order","Confirmed Shipment"].includes(x.sale_status)).map(x=>({...x, due:ltDue(x)})).sort((a,b)=>(a.due||"9").localeCompare(b.due||"9"));
   const all=((appState.lt_cancelled||{}).orders||[]).filter(o=>!open.some(x=>x.order_id===o.order));
   const gone=all.filter(o=>!o.confirmed && Date.now()-new Date(o.at)<48*3600e3);
@@ -2781,7 +2789,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v173)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v174)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{

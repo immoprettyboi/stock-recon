@@ -713,6 +713,10 @@ def price_tick(cfg, log, force=False):
                     except Exception as e:
                         log(f"Price fighter {r['sku']}: {repr(e)[:160]}")
                 try:
+                    webhook_watch(cfg, log)                   # Takealot's instant messages -> phone, within seconds
+                except Exception as e:
+                    log("Instant messages: " + repr(e)[:150])
+                try:
                     sale_watch(ctx, cfg, log)                 # new sales -> phone, every 2 minutes
                 except Exception:
                     pass
@@ -2862,6 +2866,126 @@ def price_watch(page, cfg, log):
         _app_state(cfg, "watch_prices", {k: v for k, v in prices.items() if k in keep})
 
 
+def _hook_rows(ev, titles):
+    """One Takealot webhook message -> sale rows shaped like the Seller API's sales (for sale_alerts). Pure, no I/O."""
+    p = ev.get("payload") or {}
+    if isinstance(p, str):
+        try:
+            p = json.loads(p)
+        except Exception:
+            p = {}
+    name = str(ev.get("event") or "").lower()
+
+    def dc_of(v):
+        if isinstance(v, dict):
+            v = v.get("code") or v.get("name") or ""
+        t = str(v or "").upper()
+        return "JHB" if "JHB" in t or "JOHANNES" in t else "CPT" if "CPT" in t or "CAPE" in t else "DBN" if "DBN" in t or "DURBAN" in t else t[:12]
+    if isinstance(p.get("sale"), dict):                              # Sale Status Changed
+        x = p["sale"]
+        return [{"order_id": str(x.get("order_id") or ""), "sku": str(x.get("sku") or ""),
+                 "product_title": x.get("product_title") or titles.get(str(x.get("sku") or "")) or "",
+                 "quantity": x.get("quantity") or 1, "selling_price": x.get("selling_price") or 0,
+                 "sale_status": x.get("sale_status") or "", "dc": dc_of(x.get("warehouse")), "po": x.get("po_number") or ""}]
+    if p.get("order_id") and isinstance(p.get("offer"), dict) and ("lead" in name or "order" in name or not name):   # New Leadtime Order
+        o = p["offer"]
+        return [{"order_id": str(p["order_id"]), "sku": str(o.get("sku") or ""),
+                 "product_title": titles.get(str(o.get("sku") or "")) or "", "quantity": p.get("quantity") or 1,
+                 "selling_price": p.get("total_selling_price") or 0, "sale_status": "New Lead Time Order",
+                 "dc": dc_of(p.get("facility") or p.get("warehouse")), "po": ""}]
+    return []
+
+
+def webhook_watch(cfg, log):
+    """Takealot's instant messages (database update 23): a sale reaches the phone seconds after the order, long before the
+    sales list shows it. Messages are stored by the database; this reads the new ones every few seconds."""
+    import time as _t, stockrecon_sync as S
+    if _t.time() < getattr(S, "_HOOK_NEXT", 0):
+        return
+    S._HOOK_NEXT = _t.time() + 4
+    db = S.DB(cfg["url"], cfg["key"])
+    try:
+        evs = db.select("takealot_events", "select=id,event,sig_ok,payload,received_at&handled_at=is.null&order=id&limit=50")
+    except Exception:
+        S._HOOK_NEXT = _t.time() + 600                   # update 23 not run yet (or the database is away): try again later
+        return
+    if not evs:
+        return
+    try:
+        titles = {str(r["sku"]): (r.get("takealot_title") or r.get("product") or "") for r in db.select("products", "select=sku,takealot_title,product")}
+    except Exception:
+        titles = {}
+    seen = _seen_load() or {}
+    known = set(seen.get("sales", []))
+    try:
+        pend = ((db.select("app_state", "select=value&key=eq.hook_sales") or [{}])[0].get("value") or {}).get("sales") or []
+    except Exception:
+        pend = []
+    now = datetime.utcnow().isoformat() + "Z"
+    fresh, changed, touched = [], False, False
+    for ev in evs:
+        note = ""
+        try:
+            if ev.get("sig_ok") is False:
+                note = "signature did not match: ignored"
+            else:
+                rows = _hook_rows(ev, titles)
+                touched = touched or bool(rows)
+                if not rows:
+                    note = "nothing to do for this kind of message"
+                for r in rows:
+                    if not r["order_id"] or r["sku"] not in titles:
+                        note = "not one of your listings: ignored"
+                        continue
+                    cancelled = bool(re.search(r"cancel", r["sale_status"], re.I))
+                    k = f"{r['order_id']}|{r['sku']}"
+                    if cancelled:
+                        if any(x.get("order_id") == r["order_id"] for x in pend):
+                            pend = [x for x in pend if x.get("order_id") != r["order_id"]]
+                            changed = True
+                        note = "status: " + r["sale_status"]
+                    elif k not in known:
+                        fresh.append(r)
+                        known.add(k)
+                        pend = [x for x in pend if x.get("order_id") != r["order_id"]] + [
+                            {"order_id": r["order_id"], "sku": r["sku"], "title": r["product_title"], "qty": int(r["quantity"] or 1),
+                             "price": float(r["selling_price"] or 0), "dc": r["dc"], "status": r["sale_status"], "at": ev.get("received_at") or now}]
+                        changed = True
+                        note = "new sale announced"
+                    else:
+                        note = "status: " + r["sale_status"]
+        except Exception as e:
+            note = "couldn't be read: " + repr(e)[:120]
+        try:
+            db.patch("takealot_events", f"id=eq.{ev['id']}", {"handled_at": now, "note": note[:200]})
+        except Exception:
+            pass
+    if fresh:
+        log(f"Takealot instant message: {len(fresh)} new sale(s): " + ", ".join(r["order_id"] for r in fresh))
+        sale_alerts(cfg, fresh, log)                     # remembers them, so the sales list doesn't announce them again
+    if changed:
+        _app_state(cfg, "hook_sales", {"sales": pend[-40:]})
+    if touched:
+        S._SALE_WATCH_AT = 0                             # and look at Takealot's sales list right away (cancellations, lead time)
+
+
+def _hook_prune(cfg, rows):
+    """Sales the instant messages announced are dropped from the app's "just sold" list once Takealot's sales list has them."""
+    import stockrecon_sync as S
+    try:
+        db = S.DB(cfg["url"], cfg["key"])
+        pend = ((db.select("app_state", "select=value&key=eq.hook_sales") or [{}])[0].get("value") or {}).get("sales") or []
+        if not pend:
+            return
+        have = {str(r.get("order_id")) for r in rows or []}
+        old = (datetime.utcnow() - timedelta(hours=48)).isoformat()
+        keep = [x for x in pend if str(x.get("order_id")) not in have and str(x.get("at") or "")[:19] > old[:19]]
+        if len(keep) != len(pend):
+            _app_state(cfg, "hook_sales", {"sales": keep})
+    except Exception:
+        pass
+
+
 def sale_watch(ctx, cfg, log):
     """From the repricer's browser: look at Takealot's latest sales every 2 minutes (with the Seller API key)."""
     import time as _t, stockrecon_sync as S
@@ -2884,6 +3008,7 @@ def sale_watch(ctx, cfg, log):
             return
         rows = (r.json() or {}).get("sales") or []
         sale_alerts(cfg, rows, log)
+        _hook_prune(cfg, rows)
         try:
             leadtime_cancel_watch(cfg, log, rows)
         except Exception as e:
