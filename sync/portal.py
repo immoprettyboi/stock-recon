@@ -4100,7 +4100,14 @@ def sendin_advice(cfg, log):
         n = int(min(home[g], max(1, math.ceil(rate * 7))))
         why = (f"{c.get('name') or 'the competitor'} has {comp_wh} in the warehouse" if comp_wh else "a seller with warehouse stock is shown first") + \
               f"; your {home[g]} {'is' if home[g] == 1 else 'are'} at home on lead time" + (f" · about {rate:.1f} sell a day" if rate >= 0.15 else "")
-        items[sku] = {"n": n, "dc": dc, "why": why, "home": home[g], "short": short(g), "title": g}
+        # Takealot keeps warehouse stock per listing: units booked in on a sister listing can't be sold on this one
+        own = p.get("takealot_title") or g
+        sis = sum(int((q["takealot_stock"].get(d) or {}).get(k) or 0) for q in prods
+                  if str(q.get("sku")) != sku and (q.get("product") or q.get("takealot_title")) == g and q.get("takealot_stock")
+                  for d in DCS for k in ("qty", "on_way", "receiving"))
+        if sis:
+            why += f". Your {sis} in the warehouse {'is' if sis == 1 else 'are'} on your other listing of this product and can't be sold on this one"
+        items[sku] = {"n": n, "dc": dc, "why": why, "home": home[g], "short": short(own), "title": own}
     new = [k for k in items if k not in prev]
     if items != prev:
         _app_state(cfg, "sendin_advice", {"at": datetime.utcnow().isoformat() + "Z", "items": items})
