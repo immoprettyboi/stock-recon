@@ -1269,6 +1269,7 @@ html[data-skin="pro"][data-look][data-tone] .calc div{background:rgba(255,255,25
       <label class="note inline wide"><input type="checkbox" id="e-flag"> Keep on the "Needs you" list</label>
     </div>
     <div class="note" id="eAudit"></div>
+    <div id="eCust" class="note" hidden style="margin:8px 0 0;padding:10px 12px;border-radius:10px;background:var(--ok-soft);color:var(--ok)"></div>
     <details id="eHistWrap" hidden><summary class="note" style="cursor:pointer">Change history</summary><div class="tscroll"><table id="eHist"></table></div></details>
     <div class="form-actions">
       <button class="btn primary" type="submit" id="eSave">Save changes</button>
@@ -2789,7 +2790,7 @@ async function pushState(){
     const j=r?await r.json():null;
     const line = !j ? "This phone has not received any notification yet (since this update)."
       : `Last notification received by this phone: ${new Date(j.at).toLocaleString("en-ZA")} — ${j.shown?"shown":"NOT shown: "+(j.error||"")}`;
-    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v174)`;
+    $("#pushLast").textContent = `📱 ${line} (Permission: ${Notification.permission}, ${sub?"subscribed":"not subscribed"}, app v175)`;
   }catch(_){}
 }
 $("#pushBtn").addEventListener("click",async()=>{
@@ -3402,7 +3403,17 @@ function openEdit(id){
   const how={import:"Imported from the October 2026 spreadsheet.",order:"Sale linked by the Takealot sync.",po:"Sale matched by the sync using the PO number.","po-home":"Sale matched by the sync: PO on the order, unit was at HOME.",fifo:"Sale matched by the sync: oldest unit at that warehouse.","inter-dc":"Sale matched by the sync: an Inter DC transfer, Takealot moved this unit from another warehouse.",manual:"Sale matched by hand."}[u.match_method]||"";
   const sx=shipFor(u);
   $("#eAudit").textContent=[how, u.sku?`Takealot SKU ${u.sku}.`:"", sx?`Courier Guy ${sx.waybill}: ${shipLabel(sx.status).toLowerCase()}${shipWhen(sx)?`, ${shipWhen(sx)}`:""}.`:"", u.updated_at?`Last changed ${ago(u.updated_at)}.`:""].filter(Boolean).join(" ");
-  calcBox(); $("#dlg").showModal(); loadUnitHistory(u.id);
+  calcBox(); $("#dlg").showModal(); loadUnitHistory(u.id); loadCustomer(u);
+}
+// who bought it: Takealot only shares the customer's name (no phone, e-mail or address)
+async function loadCustomer(u){
+  const el=$("#eCust"); el.hidden=true; el.textContent="";
+  if(!u.order_id) return;
+  const {data,error}=await sb.from("takealot_sales").select("order_id,sku,order_date,sale_status,customer_dc,fulfilment_dc,qty,raw").eq("order_id",u.order_id);
+  if(error || !data || !data.length || editing!==u) return;
+  const s=data.find(x=>!u.sku || String(x.sku)===String(u.sku)) || data[0], name=String((s.raw||{}).customer||"").trim();
+  el.innerHTML=`<b>Customer:</b> ${name?esc(name):"name not received from Takealot yet"} · order ${esc(s.order_id)}${s.order_date?` · ordered ${fd(s.order_date)}`:""}${s.sale_status?` · ${esc(s.sale_status)}`:""}${s.customer_dc?` · customer's region ${esc(s.customer_dc)}`:""}<div style="font-size:12px;opacity:.85">Takealot shares only the customer's name with sellers, not a phone number, e-mail or address.</div>`;
+  el.hidden=false;
 }
 /* who changed this unit and when (audit_log, from 20_database_update.sql) */
 const FIELD_NAMES={status:"Status",location:"Location",po:"PO",order_id:"Order",cost:"Cost",gross:"Sale",fees:"Fees",supplier:"Supplier",product:"Product",sold_date:"Sold",received:"Received",

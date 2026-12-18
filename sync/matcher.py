@@ -94,7 +94,7 @@ def parse_api(items: list[dict]) -> list[dict]:
         gross = round(float(price), 2) if price is not None else None   # selling_price is the whole line (all units), not per unit
         od = _date(r.get("order_date"), "%d %b %Y %H:%M:%S")
         po = r.get("po_number")
-        raw = {k: v for k, v in r.items() if k != "customer"}
+        raw = dict(r)                                    # includes the customer's name (all Takealot shares): shown on the sale in the app
         out.append({
             "order_id": str(r["order_id"]),
             "sku": str(r.get("sku") or ""),
